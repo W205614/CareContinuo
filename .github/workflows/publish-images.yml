@@ -52,8 +52,9 @@ jobs:
           asset candidate-images.json
           printf '%s  candidate-images.json\n' "$MANIFEST_SHA256" | sha256sum -c -
           jq -e --arg sha "$source_sha" --arg v "$version" \
-            '.commit == $sha and .version == $v and (.images | keys) == ["agent", "api", "web"]' candidate-images.json
-          for service in api agent web; do
+            '.commit == $sha and .version == $v and ((.images | keys) == ["api"] or (.images | keys) == ["agent", "api", "web"])' candidate-images.json
+          mapfile -t services < <(jq -r '.images | keys[]' candidate-images.json)
+          for service in "${services[@]}"; do
             archive="candidate-$service.tar"
             if jq -e --arg name "$archive" 'any(.assets[]; .name == $name and .state == "uploaded")' release.json; then
               asset "$archive"
@@ -79,7 +80,8 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           version=$(jq -r .version candidate-images.json)
           source_sha=$(jq -r .commit candidate-images.json)
-          for service in api agent web; do
+          mapfile -t services < <(jq -r '.images | keys[]' candidate-images.json)
+          for service in "${services[@]}"; do
             repo="ghcr.io/${GITHUB_REPOSITORY,,}-$service"
             target="$repo:$version"
             revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$target")
