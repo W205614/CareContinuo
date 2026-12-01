@@ -6,7 +6,7 @@ RUN uv sync --locked --no-dev
 
 FROM python:3.13.18-alpine3.24
 WORKDIR /app
-RUN apk upgrade --no-cache && python -m pip uninstall --yes pip
+RUN apk upgrade --no-cache && apk add --no-cache 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' && python -m pip uninstall --yes pip
 COPY --from=build /app/.venv ./.venv
 COPY app ./app
 USER 65534:65534

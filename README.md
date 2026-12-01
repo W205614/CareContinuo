@@ -38,7 +38,7 @@ docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml pul
 docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml up --no-build --wait
 ```
 
-启动服务包括 `web`、`api`、`agent` 和 `postgres`。覆盖文件按摘要固定三个 GHCR 应用镜像。数据库按摘要固定为 PostgreSQL 17.12 Alpine，API 首次启动时应用 Flyway 迁移。API 内含 Tomcat 11.0.29，Web 和 Agent 沿用 v0.1.3 已发布的镜像摘要。 [镜像摘要和第三方材料](https://github.com/W205614/CareContinuo/releases/tag/v0.1.4) · [images.json](https://github.com/W205614/CareContinuo/releases/download/v0.1.4/images.json)
+启动服务包括 `web`、`api`、`agent` 和 `postgres`。覆盖文件按摘要固定三个 GHCR 应用镜像。数据库按摘要固定为 PostgreSQL 17.12 Alpine，API 首次启动时应用 Flyway 迁移。API 内含 Tomcat 11.0.29。三个应用镜像均更新了 Alpine OpenSSL 系统包。 [镜像摘要和第三方材料](https://github.com/W205614/CareContinuo/releases/tag/v0.1.4) · [images.json](https://github.com/W205614/CareContinuo/releases/download/v0.1.4/images.json)
 
 ### 从源码构建
 
