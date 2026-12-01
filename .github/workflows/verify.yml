@@ -2,6 +2,15 @@ name: Verify
 
 on:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: Draft release ID for staging tested images from main
+        required: true
+        type: string
+
+env:
+  CARE_BROWSER_CHANNEL: chrome
 
 permissions:
   contents: read
@@ -36,11 +45,32 @@ jobs:
         working-directory: agent
       - run: npm ci --no-audit --no-fund && npm run check && npm run build
         working-directory: web
-      - run: npx playwright install --with-deps chromium
-        working-directory: web
+      - name: Bind candidate images to the tested source
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        run: |
+          for service in api agent web; do
+            if [[ "$service" == api ]]; then printf 'services:\n'; fi
+            printf '  %s:\n    build:\n      labels:\n        org.opencontainers.image.revision: "%s"\n        org.opencontainers.image.source: "%s"\n' \
+              "$service" "$GITHUB_SHA" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          done > "$RUNNER_TEMP/release-labels.yaml"
+          echo "COMPOSE_FILE=$COMPOSE_FILE:$RUNNER_TEMP/release-labels.yaml" >> "$GITHUB_ENV"
       - run: docker compose up --build --wait --wait-timeout 120
       - run: npm run test:e2e
         working-directory: web
+      - name: Save the images that passed the browser suite
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p "$RUNNER_TEMP/candidates"
+          for service in api agent web; do
+            docker save -o "$RUNNER_TEMP/candidates/$service.tar" "$COMPOSE_PROJECT_NAME-$service"
+          done
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        with:
+          name: verified-images
+          path: ${{ runner.temp }}/candidates/*.tar
+          retention-days: 1
+          compression-level: 0
       - if: failure()
         run: docker compose logs --no-color
       - if: always()
@@ -62,7 +92,7 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: npm ci && npx playwright install --with-deps chromium
+      - run: npm ci
         working-directory: web
       - uses: actions/setup-java@v5
         with:
@@ -90,3 +120,42 @@ jobs:
           if test -f .local/preprod-ci/compose.env; then
             docker compose -f compose.preprod.yaml --env-file .local/preprod-ci/compose.env -p "$CARE_PREPROD_PROJECT" down
           fi
+
+  stage-release:
+    needs: [verify, preproduction]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_ID: ${{ inputs.release_id }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-images
+      - name: Stage the verified candidates in their draft release
+        run: |
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > release.json
+          jq -e --arg sha "$GITHUB_SHA" '.draft and .target_commitish == $sha' release.json
+          version=$(jq -r .tag_name release.json)
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          jq -n --arg v "$version" --arg sha "$GITHUB_SHA" '{version:$v,commit:$sha,images:{}}' > candidate-images.json
+          for service in api agent web; do
+            docker load -i "$service.tar"
+            target="ghcr.io/${GITHUB_REPOSITORY,,}-$service:$version"
+            docker tag "carecontinuo-ci-$service" "$target"
+            archive="candidate-$service.tar"
+            docker save -o "$archive" "$target"
+            config=$(tar -xOf "$archive" manifest.json | jq -er '.[0].Config')
+            tar -xOf "$archive" "$config" > config.json
+            jq -e --arg sha "$GITHUB_SHA" '.config.Labels["org.opencontainers.image.revision"] == $sha' config.json
+            jq --arg service "$service" --arg archive "$(sha256sum "$archive" | cut -d' ' -f1)" \
+              --arg cfg "sha256:$(sha256sum config.json | cut -d' ' -f1)" --slurpfile cfgjson config.json \
+              '.images[$service]={archiveSha256:$archive,configDigest:$cfg,diffIds:$cfgjson[0].rootfs.diff_ids}' \
+              candidate-images.json > next.json
+            mv next.json candidate-images.json
+          done
+          gh release upload --repo "$GITHUB_REPOSITORY" "$version" candidate-{api,agent,web}.tar candidate-images.json
+          sha256sum candidate-images.json >> "$GITHUB_STEP_SUMMARY"
