@@ -48,11 +48,11 @@ jobs:
       - name: Bind candidate images to the tested source
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         run: |
+          printf 'services:\n' > "$RUNNER_TEMP/release-labels.yaml"
           for service in api agent web; do
-            if [[ "$service" == api ]]; then printf 'services:\n'; fi
             printf '  %s:\n    build:\n      labels:\n        org.opencontainers.image.revision: "%s"\n        org.opencontainers.image.source: "%s"\n' \
               "$service" "$GITHUB_SHA" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          done > "$RUNNER_TEMP/release-labels.yaml"
+          done >> "$RUNNER_TEMP/release-labels.yaml"
           echo "COMPOSE_FILE=$COMPOSE_FILE:$RUNNER_TEMP/release-labels.yaml" >> "$GITHUB_ENV"
       - run: docker compose up --build --wait --wait-timeout 120
       - run: npm run test:e2e
@@ -60,15 +60,20 @@ jobs:
       - name: Save the images that passed the browser suite
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         run: |
-          mkdir -p "$RUNNER_TEMP/candidates"
           for service in api agent web; do
-            docker save -o "$RUNNER_TEMP/candidates/$service.tar" "$COMPOSE_PROJECT_NAME-$service"
+            docker tag "$COMPOSE_PROJECT_NAME-$service" "carecontinuo-preprod-$service:local"
           done
+          python3 deploy/preprod/scan.py "$RUNNER_TEMP/candidates"
+          jq -se 'all(.[]; all(.Results[]?; ((.Vulnerabilities // []) | length) == 0 and ((.Secrets // []) | length) == 0))' \
+            "$RUNNER_TEMP"/candidates/{repository,api-platform,api-libraries,web,agent}.json
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         with:
           name: verified-images
-          path: ${{ runner.temp }}/candidates/*.tar
+          path: |
+            ${{ runner.temp }}/candidates/api.tar
+            ${{ runner.temp }}/candidates/web.tar
+            ${{ runner.temp }}/candidates/agent.tar
           retention-days: 1
           compression-level: 0
       - if: failure()
@@ -145,7 +150,7 @@ jobs:
           for service in api agent web; do
             docker load -i "$service.tar"
             target="ghcr.io/${GITHUB_REPOSITORY,,}-$service:$version"
-            docker tag "carecontinuo-ci-$service" "$target"
+            docker tag "carecontinuo-preprod-$service:local" "$target"
             archive="candidate-$service.tar"
             docker save -o "$archive" "$target"
             config=$(tar -xOf "$archive" manifest.json | jq -er '.[0].Config')
