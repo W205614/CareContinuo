@@ -29,7 +29,8 @@ x-app: &app
 
 services:
   postgres:
-    image: postgres:17.12-alpine
+    image: carecontinuo-preprod-postgres:local
+    build: ./deploy/postgres
     environment:
       POSTGRES_DB: care_preprod
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
