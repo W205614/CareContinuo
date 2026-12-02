@@ -38,7 +38,7 @@ docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml pul
 docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml up --no-build --wait
 ```
 
-启动服务包括 `web`、`api`、`agent` 和 `postgres`。覆盖文件按摘要固定三个 GHCR 应用镜像。数据库按摘要固定为 PostgreSQL 17.12 Alpine，API 首次启动时应用 Flyway 迁移。API 内含 Tomcat 11.0.29。三个应用镜像均更新了 Alpine OpenSSL 系统包。 [镜像摘要和第三方材料](https://github.com/W205614/CareContinuo/releases/tag/v0.1.4) · [images.json](https://github.com/W205614/CareContinuo/releases/download/v0.1.4/images.json)
+启动服务包括 `web`、`api`、`agent` 和 `postgres`。覆盖文件按摘要固定三个应用镜像及 PostgreSQL 17.12 数据库镜像。数据库镜像从固定摘要的官方 Alpine 镜像构建，更新 OpenSSL 和 libxml2 系统包。API 首次启动时应用 Flyway 迁移。API 内含 Tomcat 11.0.29。三个应用镜像均更新了 Alpine OpenSSL 系统包。 [镜像摘要和第三方材料](https://github.com/W205614/CareContinuo/releases/tag/v0.1.4) · [images.json](https://github.com/W205614/CareContinuo/releases/download/v0.1.4/images.json)
 
 ### 从源码构建
 
@@ -48,7 +48,7 @@ cd CareContinuo
 docker compose -p carecontinuo-source up --build --wait
 ```
 
-Compose 按当前检出的文件构建三个应用镜像并启动数据库。本机已有源码改动时，可在相应仓库根目录直接运行最后一行。
+Compose 按当前检出的文件构建应用和数据库镜像。本机已有源码改动时，可在相应仓库根目录直接运行最后一行。
 
 ### 登录与检查
 

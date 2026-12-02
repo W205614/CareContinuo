@@ -1,4 +1,4 @@
-"""Scan the tracked source snapshot and the three locally built application images."""
+"""Scan the tracked source snapshot and the locally built application and database images."""
 import argparse
 import json
 import subprocess
@@ -58,7 +58,7 @@ def main():
     with tarfile.open(archive) as staged:
         staged.extractall(source, filter="data")
     findings = scan(["fs", "--scanners", "vuln,secret", "/reports/source"], "repository", directory)
-    for service in ("api", "web", "agent"):
+    for service in ("api", "web", "agent", "postgres"):
         image = "carecontinuo-preprod-" + service + ":local"
         archive = directory / (service + ".tar")
         docker("image", "save", "-o", str(archive), image)

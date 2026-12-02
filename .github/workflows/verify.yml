@@ -49,7 +49,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         run: |
           printf 'services:\n' > "$RUNNER_TEMP/release-labels.yaml"
-          for service in api agent web; do
+          for service in api agent web postgres; do
             printf '  %s:\n    build:\n      labels:\n        org.opencontainers.image.revision: "%s"\n        org.opencontainers.image.source: "%s"\n' \
               "$service" "$GITHUB_SHA" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           done >> "$RUNNER_TEMP/release-labels.yaml"
@@ -60,12 +60,12 @@ jobs:
       - name: Save the images that passed the browser suite
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         run: |
-          for service in api agent web; do
+          for service in api agent web postgres; do
             docker tag "$COMPOSE_PROJECT_NAME-$service" "carecontinuo-preprod-$service:local"
           done
           python3 deploy/preprod/scan.py "$RUNNER_TEMP/candidates"
           jq -se 'all(.[]; all(.Results[]?; ((.Vulnerabilities // []) | length) == 0 and ((.Secrets // []) | length) == 0))' \
-            "$RUNNER_TEMP"/candidates/{repository,api-platform,api-libraries,web,agent}.json
+            "$RUNNER_TEMP"/candidates/{repository,api-platform,api-libraries,web,agent,postgres}.json
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         with:
@@ -74,6 +74,7 @@ jobs:
             ${{ runner.temp }}/candidates/api.tar
             ${{ runner.temp }}/candidates/web.tar
             ${{ runner.temp }}/candidates/agent.tar
+            ${{ runner.temp }}/candidates/postgres.tar
           retention-days: 1
           compression-level: 0
       - if: failure()
@@ -147,7 +148,7 @@ jobs:
           version=$(jq -r .tag_name release.json)
           [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           jq -n --arg v "$version" --arg sha "$GITHUB_SHA" '{version:$v,commit:$sha,images:{}}' > candidate-images.json
-          for service in api agent web; do
+          for service in api agent web postgres; do
             docker load -i "$service.tar"
             target="ghcr.io/${GITHUB_REPOSITORY,,}-$service:$version"
             docker tag "carecontinuo-preprod-$service:local" "$target"
@@ -162,5 +163,5 @@ jobs:
               candidate-images.json > next.json
             mv next.json candidate-images.json
           done
-          gh release upload --repo "$GITHUB_REPOSITORY" "$version" candidate-{api,agent,web}.tar candidate-images.json
+          gh release upload --repo "$GITHUB_REPOSITORY" "$version" candidate-{api,agent,web,postgres}.tar candidate-images.json
           sha256sum candidate-images.json >> "$GITHUB_STEP_SUMMARY"
