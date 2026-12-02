@@ -18,15 +18,25 @@ CareContinuo 面向单院多科室的门诊和出院随访。患者可以从同�
 
 ## 快速开始
 
-准备 Git、Docker 和支持 `!reset` 与 `up --wait` 的 Docker Compose。Windows 请使用 Linux 容器模式。首次运行需要访问 GitHub、GHCR 和 Docker Hub，源码构建还需访问依赖仓库。默认入口为 `127.0.0.1:18080`。两条路线各有独立数据卷，使用相同端口时请一次运行一套。
+### 前置条件
+
+准备 Git、Docker 和支持 `!reset` 与 `up --wait` 的 Docker Compose。公开镜像用于 Linux amd64，已在 Windows x64 的 Docker Desktop（Linux 容器）上验收。ARM64 和 macOS 未单独验收。镜像路线需要能访问 GitHub 与 GHCR。源码构建还需能从 Docker Hub、Alpine 软件源和语言依赖仓库下载构建输入。
 
 | 路线 | 何时使用 |
 | --- | --- |
 | [拉取 v0.1.4 镜像](#拉取-v014-镜像) | 直接体验固定版本，免去应用镜像构建 |
-| [从源码构建](#从源码构建) | 修改应用，或运行自己检出的源码 |
+| [从源码构建](#从源码构建) | 在发布 Tag 上自行构建，或修改检出的源码 |
 | [宿主开发](CONTRIBUTING.md#宿主源码开发) | 使用 Vite 热更新、Java 断点或独立调试 Agent |
 
-### 拉取 v0.1.4 镜像
+### 配置
+
+本机合成演示可直接使用默认配置，首次启动自动建库并创建演示账号。两条路线使用独立的数据库卷，默认均监听 `127.0.0.1:18080`。需要改端口时，在运行启动命令的终端设置 `CARE_WEB_PORT`。例如 PowerShell 使用 `$env:CARE_WEB_PORT = '18082'`，POSIX shell 使用 `export CARE_WEB_PORT=18082`。
+
+`CARE_DB_PASSWORD` 和 `CARE_DEMO_PASSWORD` 可在初始化前覆盖本机合成库的数据库密码和演示账号密码。人工随访可直接体验。希望启用 Agent 时，再按[可选真实模型](#可选真实模型)配置密钥文件与模型名。
+
+### 启动
+
+#### 拉取 v0.1.4 镜像
 
 从空目录开始。源码标签固定镜像构建时的源码及 `compose.yaml`，对应版本的安装说明和覆盖文件见 [v0.1.4 发布页](https://github.com/W205614/CareContinuo/releases/tag/v0.1.4)。在 Windows PowerShell 中可用 `curl.exe` 执行下载命令。
 
@@ -40,17 +50,17 @@ docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml up 
 
 启动服务包括 `web`、`api`、`agent` 和 `postgres`。覆盖文件按摘要固定三个应用镜像及 PostgreSQL 17.12 数据库镜像。数据库镜像从固定摘要的官方 Alpine 镜像构建，更新 OpenSSL 和 libxml2 系统包。API 首次启动时应用 Flyway 迁移。API 内含 Tomcat 11.0.29。三个应用镜像均更新了 Alpine OpenSSL 系统包。 [镜像摘要和第三方材料](https://github.com/W205614/CareContinuo/releases/tag/v0.1.4) · [images.json](https://github.com/W205614/CareContinuo/releases/download/v0.1.4/images.json)
 
-### 从源码构建
+#### 从源码构建
 
 ```sh
-git clone --branch main https://github.com/W205614/CareContinuo.git
+git clone --branch v0.1.4 --depth 1 https://github.com/W205614/CareContinuo.git CareContinuo
 cd CareContinuo
 docker compose -p carecontinuo-source up --build --wait
 ```
 
 Compose 按当前检出的文件构建应用和数据库镜像。本机已有源码改动时，可在相应仓库根目录直接运行最后一行。
 
-### 登录与检查
+### 访问
 
 打开 [http://127.0.0.1:18080](http://127.0.0.1:18080)。[状态接口](http://127.0.0.1:18080/api/v1/status)返回 `{"service":"carecontinuo","status":"ready"}` 后即可登录。新演示库的下列账号共用演示密码 `demo-care-2026`，仅用于本机合成环境。
 
@@ -61,7 +71,17 @@ Compose 按当前检出的文件构建应用和数据库镜像。本机已有源
 | `doctor` | 陈医生 | 审核、派发和模拟接诊 |
 | `patient-a` | 患者甲 | 收消息、预约复诊、签到、反馈 |
 
-端口冲突时，可在启动前设置 `CARE_WEB_PORT`（PowerShell 如 `$env:CARE_WEB_PORT = '18082'`），按选定端口访问。若启动失败，沿用启动所用的项目名和 `-f` 参数执行 `docker compose … ps` 与 `docker compose … logs api web`。 [宿主开发与排查入口](CONTRIBUTING.md)
+### 首次使用
+
+1. 用 `operations` 登录「排班与放号」，选择陈医生，将开始时间设为一小时后、结束时间设为两小时后，号源数量填 1，点击「开放号源」。
+2. 用 `patient-a` 登录，在「预约挂号」找到该时段，点击「预约此时段」。打开「我的预约」，确认状态为「已预约」。
+3. 在这条记录点击「取消预约」并确认。记录变为「已取消」，该时段恢复一个号源。完整的出院、审核和复诊流程见下节。
+
+### 常见问题
+
+- **页面打不开。** 如果设置过 `CARE_WEB_PORT`，用该端口访问。镜像路线在检出目录运行 `docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml ps`，检查四个服务是否健康。同一命令将 `ps` 换成 `logs api postgres web` 可查看初始化和就绪日志。
+- **源码构建卡在下载。** 若 `apk` 获取索引失败，或 Maven 报 `Remote host terminated the handshake`，检查 Docker 构建环境到 Alpine 软件源和 Maven Central 的 TLS 和代理配置。只想体验正式版本时，可使用上面的固定摘要镜像。
+- **重启后看不到先前的记录。** 核对项目名和原数据库卷，再按[停止与数据](#停止与数据)操作。
 
 ## 完整随访体验
 
@@ -87,7 +107,7 @@ docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml -f 
 
 **源码路线**在源码根目录设置同一密钥文件路径，再运行 `docker compose -p carecontinuo-source -f compose.yaml -f compose.live.yaml up --build --wait`。
 
-保存合成出院资料时，在原文中写明具体复诊日期。随访员点击「从当前资料提取」，核对引用和日期后点「填入草稿」。补齐审核医生、复诊科室和独立的完成期限，保存并提交审核。 [v0.1.1 真实模型复验](docs/首版验收记录.md#v011-发布镜像真实模型复验)
+保存合成出院资料时，在原文中写明具体复诊日期。随访员点击「从当前资料提取」，核对引用和日期后点「填入草稿」。补齐审核医生、复诊科室和独立的完成期限，保存并提交审核。 [v0.1.4 真实模型复验](docs/首版验收记录.md#v014-最终收尾复验)
 
 ## 新版前端实拍
 
@@ -136,6 +156,7 @@ Spring Boot 负责对象授权、号源库存、资料版本和人工审核。�
 
 ## 开发与验收
 
+- **v0.1.4 发布验收**覆盖四张 Linux amd64 镜像、空库与既有资料升级、浏览器回归及备份恢复。 [验收记录](docs/首版验收记录.md#v014-镜像安全更新验收) · [候选 CI](https://github.com/W205614/CareContinuo/actions/runs/46818831844)
 - **v0.1.3 发布验收**包含院内跨科室随访交接。固定候选镜像通过 32 项浏览器回归和合成预生产。公开镜像匿名拉取后重跑两项 AC-21。日常数据库保留原卷并迁移到 V18。 [GitHub Verify](https://github.com/W205614/CareContinuo/actions/runs/46017321845) · [验收记录](docs/首版验收记录.md#v013-跨科室随访交接验收)
 - **v0.1.2 维护验收**在待发布的三张镜像上通过 30 项浏览器回归，覆盖错配拦截、资料更正后结案和停诊分页。合成预生产补验转派后的独立审核。发布后匿名拉取固定摘要，在隔离库验证人工登记、审核、站内通知和复诊预约。日常 V17 数据卷原地升级，备份在独立 PostgreSQL 容器恢复。 [验收记录](docs/首版验收记录.md#v012-个人日常使用维护验收) · [发布记录与校验文件](https://github.com/W205614/CareContinuo/releases/tag/v0.1.2)
 - **宿主开发**使用 Java 21、Python 3.13 与 uv、Node.js 24 和独立 PostgreSQL。 [启动与测试命令](CONTRIBUTING.md)
