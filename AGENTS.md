@@ -2,13 +2,13 @@
 
 ## 当前状态
 
-`v0.1.4` 是个人日常使用的正式基线。发布镜像包含 Tomcat 11.0.29 和已修补的 PostgreSQL 17.12。当前范围为单院多科室和合成数据，覆盖门诊预约与接诊、合成出院资料、版本化随访及跨科室交接、医护审核、站内通知、Agent 草稿和复诊回流。发布验收已完成，日常数据库使用 PostgreSQL 17.12 和 Flyway V18。 [需求文档](CareContinuo-需求文档.md) · [v0.1.4 发布验收](docs/首版验收记录.md#v014-镜像安全更新验收)
+`v0.1.5` 是个人日常使用的正式基线。发布镜像包含 Tomcat 11.0.29 和已修补的 PostgreSQL 17.12。当前范围为单院多科室和合成数据，覆盖门诊预约与接诊、合成出院资料、版本化随访及跨科室交接、医护审核、站内通知、Agent 草稿和复诊回流。发布验收已完成，日常数据库使用 PostgreSQL 17.12 和 Flyway V18。 [需求文档](CareContinuo-需求文档.md) · [v0.1.5 发布验收](docs/首版验收记录.md#v015-预约与-agent-维护验收)
 
 [历史验收记录](docs/首版验收记录.md)保存各版本的角色流程、真实模型和恢复证据。[架构改进回归 CI](https://github.com/W205614/CareContinuo/actions/runs/44885455107)覆盖待办授权、Agent 到期保护、资料更正与通知、复诊日期和科室及 E2E 环境隔离。
 
-发布 Tag 对应 `fb060cf6e660dd114b04843afc0e2bf4849e4cf8`，其后在 `main` 维护安装说明和验收记录。首次安装检出该 Tag，从 [v0.1.4 Release](https://github.com/W205614/CareContinuo/releases/tag/v0.1.4) 获取 `compose.release.yaml`，按 [README](README.md#快速开始) 使用与该文件配套的 `compose.yaml`。默认访问 `http://127.0.0.1:18080`。同一项目后续启动沿用原项目名、卷和覆盖文件。可用 `docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml ps` 核对新安装的四个服务，用 `curl -fsS http://127.0.0.1:18080/api/v1/status` 检查数据库就绪。
+发布 Tag 对应 `e4b3d51b3589752926d52568484abee951bd44f5`，其后在 `main` 维护安装说明和验收记录。首次安装检出该 Tag，从 [v0.1.5 Release](https://github.com/W205614/CareContinuo/releases/tag/v0.1.5) 获取 `compose.release.yaml`，按 [README](README.md#快速开始) 使用与该文件配套的 `compose.yaml`。默认访问 `http://127.0.0.1:18080`。同一项目后续启动沿用原项目名、卷和覆盖文件。可用 `docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml ps` 核对新安装的四个服务，用 `curl -fsS http://127.0.0.1:18080/api/v1/status` 检查数据库就绪。
 
-最终收尾记录发布镜像复扫、固定版本首次启动、真实模型、隔离恢复及日常冷启动。 [最终收尾复验](docs/首版验收记录.md#v014-最终收尾复验)
+v0.1.5 完成正式镜像匿名拉取、300 人并发预约、Worker 与数据库恢复、真实模型及本机日常升级验收。本机日常环境保留原数据卷、配置与备份，升级后恢复停止。 [维护验收](docs/首版验收记录.md#v015-预约与-agent-维护验收)
 
 ## 模块边界
 
