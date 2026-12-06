@@ -249,6 +249,11 @@ test('AC-11 hotspot consumes only the available seats', async ({ browser }) => {
       api.post('/api/v1/appointments', { headers, data: { slotId: id } })))
     expect(booked.filter((response) => response.status() === 201)).toHaveLength(capacity)
     expect(booked.filter((response) => response.status() === 409)).toHaveLength(count - capacity)
+    const winner = booked.findIndex((response) => response.status() === 201)
+    const { api, headers } = sessions[winner]!
+    const replay = await api.post('/api/v1/appointments', { headers, data: { slotId: id } })
+    expect(replay.status()).toBe(201)
+    expect(await replay.json()).toEqual(await booked[winner]!.json())
     expect(sql('select remaining || ' + "':' || (select count(*) from appointment where slot_id = " + Number(id)
       + " and status = 'BOOKED') from schedule_slot where id = " + Number(id))).toBe('0:' + capacity)
   } finally {
@@ -258,6 +263,9 @@ test('AC-11 hotspot consumes only the available seats', async ({ browser }) => {
 
 test('AC-14 Worker outage preserves pending notifications and database recovery preserves the booking', async ({ browser }) => {
   const operator = await staffLogin(browser, 'operator-a')
+  const admin = await staffLogin(browser, 'administrator')
+  const department = (await (await operator.api.get('/api/v1/session')).json()).departmentIds[0]
+  await configureDoctor(admin.api, [department], department)
   const activeSlot = await post(operator.api, '/schedule-slots', slotInput(5))
   expect(activeSlot.status()).toBe(201)
   const slot = await activeSlot.json()
@@ -272,7 +280,7 @@ test('AC-14 Worker outage preserves pending notifications and database recovery 
     expect(sql("select state from outbox_event where kind = 'APPOINTMENT_BOOKED' and object_id = " + appointment.id))
       .toBe('PENDING')
   } finally {
-    docker('start', 'worker')
+    docker('up', '-d', '--no-deps', '--no-recreate', '--no-build', '--wait', '--wait-timeout', '120', 'worker')
   }
   const predicate = " where o.kind = 'APPOINTMENT_BOOKED' and o.object_id = " + appointment!.id
   await expect.poll(() => sql('select count(*) from inbox_message m join outbox_event o on o.id = m.event_id'
@@ -286,7 +294,9 @@ test('AC-14 Worker outage preserves pending notifications and database recovery 
   } finally {
     docker('start', 'postgres')
   }
-  await expect.poll(async () => (await api.get('/api/v1/appointments/' + appointment!.id)).status(), { timeout: 30_000 })
-    .toBe(200)
+  await expect.poll(async () => {
+    const recovered = await api.get('/api/v1/appointments/' + appointment!.id, { maxRetries: 1, timeout: 10_000 })
+    return recovered.status()
+  }, { timeout: 30_000 }).toBe(200)
   expect(sql('select count(*) from inbox_message m join outbox_event o on o.id = m.event_id' + predicate)).toBe('1')
 })

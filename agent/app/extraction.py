@@ -74,7 +74,6 @@ class GptExtraction:
                 input=[{"role": "developer", "content": PROMPT},
                        {"role": "user", "content": json.dumps(job.model_dump(), ensure_ascii=False)}],
                 text_format=Extraction,
-                max_output_tokens=2500,
                 reasoning={"effort": "low"},
                 store=False,
             )

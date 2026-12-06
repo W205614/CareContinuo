@@ -9,6 +9,10 @@ spring:
       minimum-idle: 2
       connection-timeout: 2000
 server:
+  tomcat:
+    threads:
+      # Queue bursts at the connector instead of letting every request wait for JDBC.
+      max: ${spring.datasource.hikari.maximum-pool-size}
   servlet:
     session:
       cookie:
