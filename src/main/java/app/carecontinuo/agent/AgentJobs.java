@@ -36,7 +36,9 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 class AgentJobs {
     private static final String JOB_SQL = """
-            select id, episode_id, created_by, source_version, status, failure_code, outcome::text as outcome from agent_job
+            select id, episode_id, created_by, source_version, status, failure_code, outcome::text as outcome,
+                (select jsonb_object_agg(candidate_index, decision)::text from agent_candidate_feedback where job_id = agent_job.id) as decisions
+            from agent_job
             """;
     private final JdbcClient jdbc;
     private final Episodes episodes;
@@ -82,7 +84,7 @@ class AgentJobs {
         episodes.authorized(current, episodeId);
         if (!enabled) throw Problems.conflict("当前环境已关闭 Agent，请手工填写随访草稿。");
         var currentJob = jdbc.sql(JOB_SQL + " where episode_id = ? and source_version = ? and created_by = ?"
-                        + " and status in ('QUEUED', 'RUNNING', 'READY', 'CONFLICT', 'RESOLVED') order by id desc limit 1")
+                        + " and status in ('QUEUED', 'RUNNING', 'READY', 'CONFLICT', 'RESOLVED', 'NO_ACTION') order by id desc limit 1")
                 .params(episodeId, episode.sourceVersion(), actor.id()).query(Job.class).optional();
         if (currentJob.isPresent()) return view(currentJob.get(), episode);
         var fragments = episodes.currentSegments(episodeId);
@@ -149,6 +151,7 @@ class AgentJobs {
             if (request == null) continue;
 
             Outcome outcome = call(request);
+            recordAttempt(job.id(), outcome);
             transactions.executeWithoutResult(transaction -> finish(job, request, outcome));
             return;
         }
@@ -181,31 +184,52 @@ class AgentJobs {
             if (!serviceKey.isBlank()) builder.header("Authorization", "Bearer " + serviceKey);
             var invocation = builder.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(request))).build();
             var response = http.send(invocation, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200) return new Outcome(null, failure(response.body(), response.statusCode()));
-            return new Outcome(json.readValue(response.body(), Extraction.class), null);
+            if (response.statusCode() != 200) {
+                if (response.statusCode() == 504) timeouts.increment();
+                var body = json.readTree(response.body());
+                var attempt = body.path("attempt");
+                return new Outcome(null, failure(body, response.statusCode()),
+                        attempt.isObject() ? json.treeToValue(attempt, Attempt.class) : null);
+            }
+            var result = json.readValue(response.body(), ServiceResult.class);
+            return new Outcome(new Extraction(result.model(), result.candidates(), result.conflicts()), null, result.attempt());
         } catch (HttpTimeoutException failure) {
             timeouts.increment();
-            return new Outcome(null, "MODEL_TIMEOUT");
+            return new Outcome(null, "MODEL_TIMEOUT", null);
         } catch (IOException failure) {
-            return new Outcome(null, "AGENT_UNREACHABLE");
+            return new Outcome(null, "AGENT_UNREACHABLE", null);
         } catch (InterruptedException failure) {
             Thread.currentThread().interrupt();
-            return new Outcome(null, "MODEL_INTERRUPTED");
+            return new Outcome(null, "MODEL_INTERRUPTED", null);
         } catch (JacksonException failure) {
-            return new Outcome(null, "MODEL_INVALID_OUTPUT");
+            return new Outcome(null, "MODEL_INVALID_OUTPUT", null);
         }
     }
 
-    private String failure(String body, int status) {
-        if (status == 504) {
-            timeouts.increment();
-            return "MODEL_TIMEOUT";
-        }
-        String detail = json.readTree(body).path("detail").asString("");
+    private static String failure(JsonNode body, int status) {
+        if (status == 504) return "MODEL_TIMEOUT";
+        String detail = body.path("detail").asString("");
         if (List.of("MODEL_AUTHENTICATION_FAILED", "MODEL_PERMISSION_DENIED", "MODEL_UNAVAILABLE", "MODEL_REQUEST_FAILED",
                 "MODEL_QUOTA_OR_RATE_LIMIT", "MODEL_CONNECTION_FAILED", "MODEL_INVALID_OUTPUT", "MODEL_NO_USABLE_OUTPUT",
-                "MODEL_SOURCE_MISMATCH", "MODEL_KEY_UNAVAILABLE", "SOURCE_TOO_LARGE").contains(detail)) return detail;
+                "MODEL_SOURCE_MISMATCH", "MODEL_DATE_MISMATCH", "MODEL_KEY_UNAVAILABLE", "SOURCE_TOO_LARGE").contains(detail)) return detail;
         return "AGENT_REQUEST_FAILED";
+    }
+
+    private void recordAttempt(long jobId, Outcome outcome) {
+        String code = outcome.failure();
+        if ("MODEL_KEY_UNAVAILABLE".equals(code) || "SOURCE_TOO_LARGE".equals(code)) return;
+        var attempt = outcome.attempt();
+        var usage = attempt == null ? null : attempt.usage();
+        jdbc.sql("""
+                insert into agent_model_attempt(job_id, requested_model, returned_model, request_id, elapsed_ms,
+                    input_tokens, output_tokens, cached_input_tokens, cache_write_tokens, reasoning_tokens, result_code)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict (job_id) do nothing
+                """).param(jobId).param(attempt == null ? null : attempt.requestedModel())
+                .param(attempt == null ? null : attempt.returnedModel()).param(attempt == null ? null : attempt.requestId())
+                .param(attempt == null ? null : attempt.elapsedMs())
+                .param(usage == null ? null : usage.inputTokens()).param(usage == null ? null : usage.outputTokens())
+                .param(usage == null ? null : usage.cachedInputTokens()).param(usage == null ? null : usage.cacheWriteTokens())
+                .param(usage == null ? null : usage.reasoningTokens()).param(code == null ? "PARSED" : code).update();
     }
 
     private void finish(Job started, ExtractionRequest request, Outcome outcome) {
@@ -224,7 +248,8 @@ class AgentJobs {
             status = "FAILED";
             failure = "MODEL_SOURCE_MISMATCH";
         } else {
-            status = outcome.result().conflicts().isEmpty() ? "READY" : "CONFLICT";
+            var extraction = outcome.result();
+            status = !extraction.conflicts().isEmpty() ? "CONFLICT" : extraction.candidates().isEmpty() ? "NO_ACTION" : "READY";
             result = json.writeValueAsString(outcome.result());
         }
         int completed = jdbc.sql("""
@@ -238,8 +263,7 @@ class AgentJobs {
 
     private static boolean grounded(ExtractionRequest request, Extraction result) {
         if (result == null || result.model() == null || result.model().isBlank() || result.candidates() == null
-                || result.conflicts() == null || result.candidates().size() > 12 || result.conflicts().size() > 12
-                || result.candidates().isEmpty() && result.conflicts().isEmpty()) return false;
+                || result.conflicts() == null || result.candidates().size() > 12 || result.conflicts().size() > 12) return false;
         var fragments = request.fragments().stream().collect(Collectors.toMap(Fragment::id, Function.identity()));
         return result.candidates().stream().allMatch(candidate -> candidate != null && candidate.kind() != null
                         && List.of("REVISIT", "PENDING_RESULT").contains(candidate.kind())
@@ -277,22 +301,26 @@ class AgentJobs {
 
     private View view(Job job, Episodes.Episode episode) {
         if (episode.sourceVersion() != job.sourceVersion()) {
-            return new View(job.id(), job.episodeId(), job.sourceVersion(), "STALE", "SOURCE_VERSION_STALE", null);
+            return new View(job.id(), job.episodeId(), job.sourceVersion(), "STALE", "SOURCE_VERSION_STALE", null, null);
         }
         JsonNode outcome = job.outcome() == null ? null : json.readTree(job.outcome());
-        return new View(job.id(), job.episodeId(), job.sourceVersion(), job.status(), job.failureCode(), outcome);
+        var decisions = job.decisions() == null ? null : json.readTree(job.decisions());
+        return new View(job.id(), job.episodeId(), job.sourceVersion(), job.status(), job.failureCode(), outcome, decisions);
     }
 
     private OffsetDateTime now() {
         return OffsetDateTime.now(clock);
     }
 
-    record View(long id, long episodeId, int sourceVersion, String status, String failureCode, JsonNode outcome) { }
+    record View(long id, long episodeId, int sourceVersion, String status, String failureCode, JsonNode outcome, JsonNode decisions) { }
     private record Job(long id, long episodeId, long createdBy, int sourceVersion, String status, String failureCode,
-                       String outcome) { }
+                       String outcome, String decisions) { }
     private record ExtractionRequest(long jobId, int sourceVersion, List<Fragment> fragments) { }
     private record Fragment(long id, long versionId, Integer pageNumber, int lineNumber, String excerpt) { }
-    private record Outcome(Extraction result, String failure) { }
+    private record Outcome(Extraction result, String failure, Attempt attempt) { }
+    private record ServiceResult(String model, List<Candidate> candidates, List<Conflict> conflicts, Attempt attempt) { }
+    private record Attempt(String requestedModel, String returnedModel, String requestId, long elapsedMs, Usage usage) { }
+    private record Usage(int inputTokens, int outputTokens, Integer cachedInputTokens, Integer cacheWriteTokens, Integer reasoningTokens) { }
     private record Extraction(String model, List<Candidate> candidates, List<Conflict> conflicts) { }
     private record Candidate(String kind, String title, String instructions, LocalDate dueDate, List<Reference> references) { }
     private record Conflict(String reason, List<Reference> references) { }

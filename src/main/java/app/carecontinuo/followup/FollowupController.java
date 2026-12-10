@@ -1,5 +1,6 @@
 package app.carecontinuo.followup;
 
+import app.carecontinuo.agent.AgentCandidateFeedback;
 import app.carecontinuo.care.Episodes;
 import app.carecontinuo.identity.Accounts;
 import app.carecontinuo.scheduling.Appointments;
@@ -106,13 +107,13 @@ class FollowupController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     Map<String, Long> create(Principal principal, @Valid @RequestBody Create input) {
-        return Map.of("id", followups.create(accounts.actor(principal), input.episodeId(), input.reviewerId(), input.draft()));
+        return Map.of("id", followups.create(accounts.actor(principal), input.episodeId(), input.reviewerId(), input.draft(), input.agentOrigin()));
     }
 
     @PostMapping("/{id}/draft")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void edit(Principal principal, @PathVariable long id, @Valid @RequestBody Edit input) {
-        followups.edit(accounts.actor(principal), id, input.version(), input.draft());
+        followups.edit(accounts.actor(principal), id, input.version(), input.draft(), input.agentOrigin());
     }
 
     @PostMapping("/{id}/actions")
@@ -179,8 +180,10 @@ class FollowupController {
         return revisits.book(accounts.actor(principal), id, input.slotId(), key);
     }
 
-    record Create(@Positive long episodeId, @Positive long reviewerId, @NotNull @Valid Followups.Draft draft) { }
-    record Edit(@Positive int version, @NotNull @Valid Followups.Draft draft) { }
+    record Create(@Positive long episodeId, @Positive long reviewerId, @NotNull @Valid Followups.Draft draft,
+                  @Valid AgentCandidateFeedback.Origin agentOrigin) { }
+    record Edit(@Positive int version, @NotNull @Valid Followups.Draft draft,
+                @Valid AgentCandidateFeedback.Origin agentOrigin) { }
     record Revisit(@Positive long slotId) { }
     record WatchInput(@Positive Long appointmentId) { }
 }

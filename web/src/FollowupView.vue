@@ -5,7 +5,7 @@ import { appointmentStates, noRevisitSlots, revisitQuery, type RevisitFilters, t
 import RevisitSlotFilters from './RevisitSlotFilters.vue'
 import { feedbackKinds, followupStates, requestOutcomes, type CareEpisode, type Directory, type DocumentVersion, type Followup, type HandoffAssignee, type Revisit, type Source } from './followup'
 import { fromShanghaiInput, shanghaiTime } from './time'
-import AgentSuggestions, { type Candidate } from './AgentSuggestions.vue'
+import AgentSuggestions, { type Candidate, type CandidateOrigin } from './AgentSuggestions.vue'
 import FollowupRequests from './FollowupRequests.vue'
 import FollowupHandoffs from './FollowupHandoffs.vue'
 import RevisionReview from './RevisionReview.vue'
@@ -29,6 +29,8 @@ const documents = ref<DocumentVersion[]>([])
 const sources = ref<Source[]>([])
 const detail = ref<Followup>()
 const editing = ref<number>()
+const agentOrigin = ref<CandidateOrigin>()
+const agentSuggestions = ref<InstanceType<typeof AgentSuggestions>>()
 const handoffVersion = ref(0)
 const handoffAssignees = ref<HandoffAssignee[]>()
 const handoffAssignee = ref<number>()
@@ -124,6 +126,16 @@ async function run(write: () => Promise<unknown>, message: string) {
 
 async function chooseEpisode(id: number) {
   if (episodeId.value !== id) {
+    if (agentOrigin.value) {
+      draft.value.title = ''
+      draft.value.instructions = ''
+      draft.value.dueAt = ''
+      draft.value.revisitFrom = ''
+      draft.value.revisitTo = ''
+      draft.value.revisitDepartmentId = 0
+      draft.value.manualReference = ''
+    }
+    agentOrigin.value = undefined
     draft.value.segmentIds = []
     doc.value = { documentId: 0, title: '', text: '' }
     selectedFile.value = undefined
@@ -244,6 +256,7 @@ function applyDraftTemplate(template: typeof draftTemplates[number]) {
 }
 
 async function edit(item: Followup) {
+  agentOrigin.value = undefined
   if (crossDepartmentOwner.value) {
     await chooseEpisode(0)
     try {
@@ -307,11 +320,11 @@ function saveDraft() {
       revisitTo: isRevisit ? draft.value.revisitTo : null,
       revisitDepartmentId: isRevisit ? draft.value.revisitDepartmentId : null }
     if (editing.value && detail.value) {
-      await mutate(`/followups/${editing.value}/draft`, { version: detail.value.version, draft: data })
+      await mutate(`/followups/${editing.value}/draft`, { version: detail.value.version, draft: data, agentOrigin: agentOrigin.value })
       await showTask(editing.value)
       editing.value = undefined
     } else {
-      const result = await mutate<{ id: number }>('/followups', { episodeId: episodeId.value, reviewerId: draft.value.reviewerId, draft: data })
+      const result = await mutate<{ id: number }>('/followups', { episodeId: episodeId.value, reviewerId: draft.value.reviewerId, draft: data, agentOrigin: agentOrigin.value })
       await showTask(result.id)
     }
     draft.value.title = ''
@@ -321,10 +334,13 @@ function saveDraft() {
     draft.value.revisitFrom = ''
     draft.value.revisitTo = ''
     draft.value.revisitDepartmentId = 0
+    if (agentOrigin.value) await agentSuggestions.value?.refresh()
+    agentOrigin.value = undefined
   }, '草稿已保存。')
 }
 
-function adopt(candidate: Candidate) {
+function adopt(candidate: Candidate, origin: CandidateOrigin) {
+  agentOrigin.value = origin
   const previous = draft.value
   const isRevisit = candidate.kind === 'REVISIT'
   draft.value = { reviewerId: previous.reviewerId, kind: candidate.kind, title: candidate.title,
@@ -464,7 +480,7 @@ async function requestChanged() {
           <ul class="record-list"><li v-for="item in documents" :key="item.versionId" class="record"><span>{{ item.title }} · 版本 {{ item.versionNumber }}</span><a v-if="directory.pdfEnabled || !item.filename.toLowerCase().endsWith('.pdf')"
             :href="`/api/v1/episodes/${episodeId}/versions/${item.versionId}/download`">下载附件</a></li></ul>
         </details>
-        <div id="episode-work"><AgentSuggestions :episode-id="episodeId" :source-version="sourceVersion" @use="adopt" /></div>
+        <div id="episode-work"><AgentSuggestions ref="agentSuggestions" :episode-id="episodeId" :source-version="sourceVersion" @use="adopt" /></div>
         </template>
         <form class="panel draft-form" @submit.prevent="saveDraft">
           <h3>{{ editing ? `更正随访草稿 ${editing}` : '新建随访草稿' }}</h3>

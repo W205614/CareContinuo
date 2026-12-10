@@ -17,6 +17,8 @@
 
 ## 测试
 
+Agent 的固定样本、离线评分、真实模型对照与用量汇总见 [Agent 评测与成本](docs/Agent评测与成本.md)。
+
 - 项目根目录执行 `./mvnw -B verify`，Windows 使用 `./mvnw.cmd -B verify`。
 - 在 `agent` 执行 `uv run --locked python -m pytest`。
 - 在 `web` 执行 `npm ci`、`npm run check`、`npm run build`。首次运行浏览器测试可执行 `npx playwright install chromium`。

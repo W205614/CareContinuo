@@ -5,10 +5,11 @@ import SourceLocator from './SourceLocator.vue'
 
 interface Reference { segmentId: number; quote: string }
 export interface Candidate { kind: string; title: string; instructions: string; dueDate: string | null; references: Reference[] }
-interface Job { id: number; status: string; failureCode: string | null; outcome: { model: string; candidates: Candidate[]; conflicts: { reason: string; references: Reference[] }[] } | null }
+export interface CandidateOrigin { jobId: number; candidateIndex: number }
+interface Job { id: number; status: string; failureCode: string | null; outcome: { model: string; candidates: Candidate[]; conflicts: { reason: string; references: Reference[] }[] } | null; decisions: Record<number, string> | null }
 
 const props = defineProps<{ episodeId: number; sourceVersion: number; reviewOnly?: boolean }>()
-const emit = defineEmits<{ use: [candidate: Candidate] }>()
+const emit = defineEmits<{ use: [candidate: Candidate, origin: CandidateOrigin] }>()
 const jobs = ref<Job[]>([])
 const enabled = ref<boolean>()
 const busy = ref(false)
@@ -17,12 +18,14 @@ const reasons = ref<Record<number, string>>({})
 let refreshTimer: ReturnType<typeof setTimeout> | undefined
 let requestVersion = 0
 
-const statusNames: Record<string, string> = { QUEUED: '已排队', RUNNING: '正在提取', READY: '可查看候选', CONFLICT: '资料冲突', RESOLVED: '误报已解除', FAILED: '生成失败', STALE: '资料已更新' }
+const statusNames: Record<string, string> = { QUEUED: '已排队', RUNNING: '正在提取', READY: '可查看候选', NO_ACTION: '未提取到随访事项', CONFLICT: '资料冲突', RESOLVED: '误报已解除', FAILED: '生成失败', STALE: '资料已更新' }
+const decisionNames: Record<string, string> = { USED: '原样采用', EDITED: '修改后采用', DISMISSED: '明确不采用' }
 const failures: Record<string, string> = {
   MODEL_DISABLED: '当前环境已关闭 Agent。', MODEL_KEY_UNAVAILABLE: '本机 Agent 尚未安装密钥。', MODEL_AUTHENTICATION_FAILED: '模型凭据未通过认证。',
   MODEL_PERMISSION_DENIED: '模型调用权限不足。', MODEL_UNAVAILABLE: '当前项目无法访问配置的模型。',
   MODEL_TIMEOUT: '模型响应超时。', MODEL_SOURCE_MISMATCH: '候选内容无法定位到原文。',
-  MODEL_NO_USABLE_OUTPUT: '模型没有返回可用事项。', MODEL_QUOTA_OR_RATE_LIMIT: '模型请求达到配额或速率限制。',
+  MODEL_DATE_MISMATCH: '候选日期与引用不符。', MODEL_INVALID_OUTPUT: '模型返回格式无效。',
+  MODEL_NO_USABLE_OUTPUT: '模型拒答或未完成响应。', MODEL_QUOTA_OR_RATE_LIMIT: '模型请求达到配额或速率限制。',
   MODEL_INTERRUPTED: '模型生成中断。', SOURCE_TOO_LARGE: '本次授权资料文本过长。',
 }
 
@@ -51,6 +54,14 @@ async function generate() {
   finally { busy.value = false }
 }
 
+async function dismiss(origin: CandidateOrigin) {
+  busy.value = true
+  error.value = ''
+  try { await mutate(`/episodes/${props.episodeId}/agent-candidate-dismissals`, origin); await refresh() }
+  catch (failure) { error.value = (failure as Error).message }
+  finally { busy.value = false }
+}
+
 async function resolve(jobId: number) {
   busy.value = true
   error.value = ''
@@ -73,6 +84,7 @@ watch(() => [props.episodeId, props.sourceVersion], () => {
   void refresh()
 }, { immediate: true })
 onBeforeUnmount(() => { requestVersion++; clearTimeout(refreshTimer) })
+defineExpose({ refresh })
 </script>
 
 <template>
@@ -103,14 +115,18 @@ onBeforeUnmount(() => { requestVersion++; clearTimeout(refreshTimer) })
         </form>
       </template>
       <ul v-if="job.status === 'READY' && job.outcome" class="record-list">
-        <li v-for="candidate in job.outcome.candidates" :key="`${candidate.title}-${candidate.references[0]?.segmentId}`" class="record">
+        <li v-for="(candidate, index) in job.outcome.candidates" :key="index" class="record">
           <div>
             <strong>{{ candidate.title }}</strong><p>{{ candidate.instructions }}</p>
             <div v-for="reference in candidate.references" :key="reference.segmentId">
               <SourceLocator :episode-id="episodeId" :segment-id="reference.segmentId">定位原文 · {{ reference.quote }}</SourceLocator>
             </div>
+            <p v-if="job.decisions?.[index]">{{ decisionNames[job.decisions[index]] }}</p>
           </div>
-          <button type="button" class="secondary" @click="emit('use', candidate)">填入草稿</button>
+          <div v-if="!reviewOnly" class="row-actions">
+            <button type="button" class="secondary" :disabled="busy" @click="emit('use', candidate, { jobId: job.id, candidateIndex: index })">填入草稿</button>
+            <button v-if="!job.decisions?.[index]" type="button" class="secondary" :disabled="busy" @click="dismiss({ jobId: job.id, candidateIndex: index })">不采用</button>
+          </div>
         </li>
       </ul>
     </details>

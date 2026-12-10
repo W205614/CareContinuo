@@ -3,6 +3,7 @@ package app.carecontinuo.agent;
 import app.carecontinuo.identity.Accounts;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.security.Principal;
 import org.springframework.http.HttpStatus;
@@ -19,10 +20,12 @@ import org.springframework.web.bind.annotation.RestController;
 class AgentController {
     private final Accounts accounts;
     private final AgentJobs jobs;
+    private final AgentCandidateFeedback feedback;
 
-    AgentController(Accounts accounts, AgentJobs jobs) {
+    AgentController(Accounts accounts, AgentJobs jobs, AgentCandidateFeedback feedback) {
         this.accounts = accounts;
         this.jobs = jobs;
+        this.feedback = feedback;
     }
 
     @PostMapping("/episodes/{id}/agent-jobs")
@@ -45,6 +48,12 @@ class AgentController {
     @GetMapping("/agent-jobs/{id}")
     AgentJobs.View get(Principal principal, @PathVariable long id) {
         return jobs.get(accounts.actor(principal), id);
+    }
+
+    @PostMapping("/episodes/{id}/agent-candidate-dismissals")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void dismiss(Principal principal, @PathVariable long id, @NotNull @Valid @RequestBody AgentCandidateFeedback.Origin origin) {
+        feedback.dismiss(accounts.actor(principal), id, origin);
     }
 
     record Resolution(@NotBlank @Size(max = 2000) String reason) { }

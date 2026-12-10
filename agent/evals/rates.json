@@ -1,0 +1,10 @@
+{
+  "asOf": "2026-12-10",
+  "source": "https://developers.openai.com/api/docs/pricing",
+  "basis": "OpenAI Standard USD per million text tokens, short context and 30-minute cache writes",
+  "models": {
+    "gpt-6.2-sol": [2, 0.1, 2.5, 10],
+    "gpt-6.2-astra": [8, 0.4, 10, 40],
+    "gpt-6-luna": [0.1, 0.01, 0.125, 0.5]
+  }
+}

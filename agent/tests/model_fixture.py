@@ -1,9 +1,7 @@
 from datetime import date
 from time import sleep
 
-from fastapi import HTTPException
-
-from app.extraction import Candidate, Conflict, Job, Reference, Result, provider
+from app.extraction import Attempt, Candidate, Conflict, Job, ModelFailure, Reference, Result, Usage, provider
 from app.main import app
 
 
@@ -11,21 +9,26 @@ class TestModel:
     def extract(self, job: Job) -> Result:
         first = job.fragments[0]
         evidence = Reference(segmentId=first.id, quote=first.excerpt)
+        attempt = Attempt(requestedModel="fixture", returnedModel="fixture", requestId=f"fixture-{job.jobId}", elapsedMs=12,
+                          usage=Usage(inputTokens=80, outputTokens=20, cachedInputTokens=0, reasoningTokens=4))
         if "[timeout]" in first.excerpt:
-            raise HTTPException(504, "MODEL_TIMEOUT")
+            raise ModelFailure(504, "MODEL_TIMEOUT", attempt.model_copy(update={"usage": None}))
         if "[delayed]" in first.excerpt:
             sleep(4)
         if "[conflict]" in first.excerpt:
             second = job.fragments[1]
-            return Result(model="fixture", candidates=[], conflicts=[Conflict(
+            return Result(model="fixture", attempt=attempt, candidates=[], conflicts=[Conflict(
                 reason="同一随访的复诊日期不一致",
                 references=[evidence, Reference(segmentId=second.id, quote=second.excerpt)],
             )])
         if "[unsupported]" in first.excerpt:
             evidence = Reference(segmentId=first.id, quote="原文并不存在的句子")
-        return Result(model="fixture", conflicts=[], candidates=[Candidate(
+        if "[empty]" in first.excerpt:
+            return Result(model="fixture", attempt=attempt, conflicts=[], candidates=[])
+        due = date(2099, 12, 6) if "[wrong-date]" in first.excerpt else date(2099, 12, 5)
+        return Result(model="fixture", attempt=attempt, conflicts=[], candidates=[Candidate(
             kind="REVISIT", title="合成门诊复诊", instructions="请按原文所列安排复诊。",
-            dueDate=date(2099, 12, 5), references=[evidence],
+            dueDate=due, references=[evidence],
         )])
 
 

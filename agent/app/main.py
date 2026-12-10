@@ -3,8 +3,9 @@ from os import getenv
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import JSONResponse
 
-from app.extraction import Result, generate
+from app.extraction import ModelFailure, Result, generate
 
 app = FastAPI(title="CareContinuo Agent", docs_url=None, redoc_url=None, openapi_url=None)
 def validate_caller(authorization: str = Header(default="")) -> None:
@@ -19,6 +20,12 @@ def validate_caller(authorization: str = Header(default="")) -> None:
 
 
 app.post("/internal/v1/followup-drafts", response_model=Result, dependencies=[Depends(validate_caller)])(generate)
+
+
+@app.exception_handler(ModelFailure)
+async def model_failure(_request, failure: ModelFailure) -> JSONResponse:
+    attempt = failure.attempt.model_dump(mode="json") if failure.attempt else None
+    return JSONResponse({"detail": failure.detail, "attempt": attempt}, status_code=failure.status_code)
 
 
 @app.get("/health")

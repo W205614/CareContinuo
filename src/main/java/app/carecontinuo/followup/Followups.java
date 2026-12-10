@@ -1,5 +1,6 @@
 package app.carecontinuo.followup;
 
+import app.carecontinuo.agent.AgentCandidateFeedback;
 import app.carecontinuo.audit.AuditLog;
 import app.carecontinuo.care.Episodes;
 import app.carecontinuo.common.Problems;
@@ -57,9 +58,11 @@ public class Followups {
     private final FollowupRequests requests;
     private final Schedule schedule;
     private final TransactionTemplate transactions;
+    private final AgentCandidateFeedback agentFeedback;
 
     Followups(JdbcClient jdbc, Episodes episodes, Notifications notices, AuditLog audit,
-              Clock clock, TransactionTemplate transactions, Accounts accounts, FollowupRequests requests, Schedule schedule) {
+              Clock clock, TransactionTemplate transactions, Accounts accounts, FollowupRequests requests, Schedule schedule,
+              AgentCandidateFeedback agentFeedback) {
         this.jdbc = jdbc;
         this.episodes = episodes;
         this.accounts = accounts;
@@ -69,6 +72,7 @@ public class Followups {
         this.transactions = transactions;
         this.requests = requests;
         this.schedule = schedule;
+        this.agentFeedback = agentFeedback;
     }
 
     public List<View> list(Actor actor, boolean actionable) {
@@ -256,7 +260,7 @@ public class Followups {
     record ResultUpdate(String stage, String patientMessage, OffsetDateTime createdAt) { }
 
     @Transactional
-    public long create(Actor actor, long episodeId, long reviewerId, Draft draft) {
+    public long create(Actor actor, long episodeId, long reviewerId, Draft draft, AgentCandidateFeedback.Origin origin) {
         if (!actor.has("FOLLOWUP")) throw Problems.forbidden();
         var episode = episodes.lock(episodeId);
         var current = accounts.actorById(actor.id());
@@ -268,12 +272,13 @@ public class Followups {
                 insert into followup_task(episode_id, owner_id, reviewer_id, owner_department_id, status)
                 values (?, ?, ?, ?, 'DRAFT') returning id
                 """).params(episodeId, actor.id(), reviewerId, episode.departmentId()).query(Long.class).single();
-        saveRevision(actor, id, 1, episode, draft, null);
+        long revisionId = saveRevision(actor, id, 1, episode, draft, null);
+        if (origin != null) agentFeedback.recordSaved(current, episode, origin, draft, revisionId);
         return id;
     }
 
     @Transactional
-    public void edit(Actor actor, long id, int expectedVersion, Draft draft) {
+    public void edit(Actor actor, long id, int expectedVersion, Draft draft, AgentCandidateFeedback.Origin origin) {
         var episode = episodes.lock(load(id).episodeId());
         var task = load(id);
         actor = accounts.actorById(actor.id());
@@ -283,7 +288,8 @@ public class Followups {
             throw Problems.conflict("当前随访状态不允许修改草稿。");
         }
         int version = task.versionNumber() + 1;
-        saveRevision(actor, id, version, episode, draft, task.crossDepartment() ? task.publishedRevisionId() : null);
+        long revisionId = saveRevision(actor, id, version, episode, draft, task.crossDepartment() ? task.publishedRevisionId() : null);
+        if (origin != null) agentFeedback.recordSaved(actor, episode, origin, draft, revisionId);
         jdbc.sql("update followup_task set version_number = ?, status = 'DRAFT' where id = ?").params(version, id).update();
     }
 
@@ -295,7 +301,7 @@ public class Followups {
         return episodes.currentSegments(task.episodeId(), task.publishedRevisionId());
     }
 
-    private void saveRevision(Actor actor, long id, int version, Episodes.Episode episode, Draft draft, Long citedByRevision) {
+    private long saveRevision(Actor actor, long id, int version, Episodes.Episode episode, Draft draft, Long citedByRevision) {
         if (!draft.dueAt().isAfter(OffsetDateTime.now(clock))) throw Problems.invalid("完成期限应在未来。");
         if (draft.kind() == Kind.REVISIT) {
             if (draft.revisitFrom() == null || draft.revisitTo() == null || draft.revisitDepartmentId() == null
@@ -329,6 +335,7 @@ public class Followups {
                     .params(revisionId, segmentId).update();
         }
         audit.record(actor.id(), "FOLLOWUP_REVISION", revisionId, "SAVE_DRAFT");
+        return revisionId;
     }
 
     @Transactional
@@ -688,7 +695,7 @@ public class Followups {
         return input.note().strip();
     }
 
-    enum Kind { REVISIT, PENDING_RESULT }
+    public enum Kind { REVISIT, PENDING_RESULT }
     enum Action { SUBMIT, APPROVE, RETURN, DISPATCH, FEEDBACK, CONTACT, VERIFY, TRANSFER, CLOSE }
     enum ClosureReason { REFUSED, UNREACHABLE, WRONG_TASK }
 

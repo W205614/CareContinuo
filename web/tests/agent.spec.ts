@@ -70,14 +70,18 @@ test('AC-06 a late result cannot replace new source and Agent failures preserve 
   })).status()).toBe(201)
   await expect.poll(() => runSql(`select status::text || ':' || (outcome is null)::text from agent_job where id = ${pending};`),
     { timeout: 12_000 }).toBe('STALE:true')
+  expect(runSql(`select output_tokens from agent_model_attempt where job_id = ${pending};`)).toBe('20')
   const fresh = await job(owner, delayed.id)
   await expect.poll(async () => (await state(owner, fresh)).status).toBe('READY')
   expect((await state(owner, fresh)).outcome.candidates[0].references[0].quote).toContain('更正后')
 
-  for (const [marker, code] of [['[timeout]', 'MODEL_TIMEOUT'], ['[unsupported]', 'MODEL_SOURCE_MISMATCH']]) {
+  for (const [marker, code] of [['[timeout]', 'MODEL_TIMEOUT'], ['[unsupported]', 'MODEL_SOURCE_MISMATCH'],
+    ['[wrong-date]', 'MODEL_DATE_MISMATCH']]) {
     const failed = await episode(owner, `${marker} 安排 2099-12-05 门诊复诊`)
     const requested = await job(owner, failed.id)
     await expect.poll(async () => (await state(owner, requested)).failureCode).toBe(code)
+    expect(runSql(`select coalesce(output_tokens::text, 'unknown') from agent_model_attempt where job_id = ${requested};`))
+      .toBe(marker === '[timeout]' ? 'unknown' : '20')
     expect((await post(owner, '/followups', { episodeId: failed.id, reviewerId: failed.reviewer,
       draft: { kind: 'PENDING_RESULT', title: '手工随访', instructions: '合成补录', dueAt: '2099-12-05T17:00:00+08:00',
         segmentIds: [], manualReference: '医护核对后补录' },
@@ -94,7 +98,58 @@ test('expired Agent completion leaves no outcome or conflict work', async () => 
   runSql("update agent_job set expires_at = now() - interval '1 second' where id = " + id)
   await expect.poll(async () => (await state(owner, id)).status, { timeout: 12_000 }).toBe('FAILED')
   expect(await state(owner, id)).toMatchObject({ failureCode: 'MODEL_INTERRUPTED', outcome: null })
+  expect(runSql(`select output_tokens from agent_model_attempt where job_id = ${id};`)).toBe('20')
   expect(runSql("select count(*) from work_item where kind = 'AGENT_CONFLICT' and object_id = " + id)).toBe('0')
+})
+
+test('empty extraction is a reusable result and draft decisions are counted once', async ({ page }) => {
+  const [owner, other] = await Promise.all([signedIn('followup'), signedIn('followup-b')])
+  const empty = await episode(owner, '[empty] 记录已归档。')
+  const emptyJob = await job(owner, empty.id)
+  await expect.poll(async () => (await state(owner, emptyJob)).status).toBe('NO_ACTION')
+  expect(await job(owner, empty.id)).toBe(emptyJob)
+  expect(runSql(`select count(*) from agent_model_attempt where job_id = ${emptyJob};`)).toBe('1')
+  await loginInBrowser(page, 'followup')
+  await page.getByLabel('诊疗记录').selectOption(String(empty.id))
+  await expect(page.getByText('未提取到随访事项')).toBeVisible()
+
+  const e = await episode(owner, '安排 2099-12-05 门诊复诊')
+  const id = await job(owner, e.id)
+  await expect.poll(async () => (await state(owner, id)).status).toBe('READY')
+  const result = await state(owner, id)
+  expect(result.outcome.attempt).toBeUndefined()
+  const candidate = result.outcome.candidates[0]
+  const origin = { jobId: id, candidateIndex: 0 }
+  const path = `/episodes/${e.id}/agent-candidate-dismissals`
+  expect((await post(other, path, origin)).status()).toBe(404)
+  await page.reload()
+  await page.getByLabel('诊疗记录').selectOption(String(e.id))
+  await page.getByRole('button', { name: '填入草稿' }).click()
+  await expect(page.getByLabel('事项标题')).toHaveValue(candidate.title)
+  expect((await state(owner, id)).decisions).toBeNull()
+  await page.getByLabel('诊疗记录').selectOption(String(empty.id))
+  await expect(page.getByLabel('事项标题')).toHaveValue('')
+  await page.getByLabel('诊疗记录').selectOption(String(e.id))
+  await page.getByRole('button', { name: '不采用' }).click()
+  await expect(page.getByText('明确不采用')).toBeVisible()
+  const directory = await (await get(owner, '/care-directory')).json()
+  const draft = { kind: 'REVISIT', title: '修订后的复诊安排', instructions: candidate.instructions,
+    dueAt: '2099-12-05T17:00:00+08:00', segmentIds: [candidate.references[0].segmentId],
+    revisitFrom: candidate.dueDate, revisitTo: candidate.dueDate, revisitDepartmentId: directory.departments[0].id }
+  const payload = { episodeId: e.id, reviewerId: e.reviewer, agentOrigin: origin, draft }
+  expect((await post(owner, '/followups', { ...payload, agentOrigin: { ...origin, candidateIndex: 1 } })).status()).toBe(404)
+  expect(runSql(`select count(*) from followup_task where episode_id = ${e.id};`)).toBe('0')
+  const saved = await post(owner, '/followups', payload)
+  expect(saved.status()).toBe(201)
+  expect((await post(owner, path, origin)).status()).toBe(204)
+  expect((await state(owner, id)).decisions).toEqual({ 0: 'EDITED' })
+  const taskId = (await saved.json()).id
+  expect(runSql(`select count(*) from agent_candidate_feedback f join followup_revision r on r.id = f.revision_id
+    where f.job_id = ${id} and r.task_id = ${taskId};`)).toBe('1')
+  const doc = (await (await get(owner, `/episodes/${e.id}/documents`)).json())[0]
+  expect((await post(owner, `/episodes/${e.id}/documents`, { documentId: doc.id, title: '合成出院小结',
+    text: '更正后安排 2099-12-05 门诊复诊' })).status()).toBe(201)
+  expect((await post(owner, path, origin)).status()).toBe(409)
 })
 
 test('late Agent conflict pauses a due reminder until its reviewer records a resolution', async ({ page }) => {
