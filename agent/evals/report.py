@@ -92,13 +92,15 @@ def write_report(directory: Path, cases: list[dict], rows: list[dict], arms: lis
                                             and passed(buckets["sol"], case["id"]) is False]}
     evidence = {"complete": complete, "manifest": manifest, "models": totals, "selection": selection}
     (directory / "summary.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    current_models_passed = all(total["qualityGate"] for arm, total in totals.items() if arm != "release-sol")
     lines = ["# CareContinuo Agent 合成评测", "", f"对照覆盖 {'完整' if complete else '未完成'}。"
              "费用包含有用量记录的失败请求，P95 使用最近秩计算。上线配置保留 Sol。", "",
-             "| 运行组 | 首轮通过 | 留出集 | 精确率 | 召回率 | F1 | 关键失败 | 耗时 P50 / P95 ms | 用量覆盖 | 已知费用 USD | 每通过样本 USD |",
-             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+             "| 运行组 | 质量验收 | 首轮通过 | 留出集 | 精确率 | 召回率 | F1 | 关键失败 | 耗时 P50 / P95 ms | 用量覆盖 | 已知费用 USD | 每通过样本 USD |",
+             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for arm, item in totals.items():
         per_pass = f"{Decimal(item['costPerPassedUsd']):.6f}" if item["costPerPassedUsd"] is not None else "未知"
-        lines.append(f"| {arm} | {item['passed']}/{item['cases']} | {item['holdoutPassed']}/{item['holdoutCases']} | "
+        acceptance = "历史对照" if arm == "release-sol" else ("通过" if item["qualityGate"] else "未通过")
+        lines.append(f"| {arm} | {acceptance} | {item['passed']}/{item['cases']} | {item['holdoutPassed']}/{item['holdoutCases']} | "
                      f"{item['precision']:.1%} | {item['recall']:.1%} | {item['f1']:.1%} | {item['criticalFailures']} | "
                      f"{item['p50Ms']} / {item['p95Ms']} | {item['usageKnown']}/{item['calls']} | "
                      f"{Decimal(item['knownCostUsd']):.6f} | {per_pass} |")
@@ -116,7 +118,7 @@ def write_report(directory: Path, cases: list[dict], rows: list[dict], arms: lis
                                     for row in tested) or "未运行")
         lines.append(f"| {case['id']} | {case['group']} | " + " | ".join(cells) + " |")
     (directory / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return complete and (baseline is None or baseline["qualityGate"])
+    return complete and current_models_passed
 
 
 def passed(rows: list[dict], case_id: str) -> bool | None:
