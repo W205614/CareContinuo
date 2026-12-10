@@ -4,18 +4,28 @@ CareContinuo 的 Agent 从授权的合成出院材料提取复诊、待跟进检
 
 ## 运行评测
 
-从仓库根目录进入 `agent`。标注校验、评分器单测和重评均可离线运行。`run` 会调用 OpenAI，使用本机密钥文件与仓库内的 32 条合成样本。
+准备 Python 3.13 与 uv。从仓库根目录进入 `agent`。依赖就绪后，标注校验和评分器单测无需模型密钥或模型请求。
 
 ```powershell
 Set-Location agent
 uv run --locked python -m pytest
 uv run --locked python -m evals check
+```
+
+真实对照使用仓库内的 32 条合成样本，会调用 OpenAI 并产生用量。从 README 的浅克隆开始时，先执行 `git fetch origin tag v0.1.5` 获取基线。使用已有本机密钥文件，在 `agent` 执行以下命令。
+
+```powershell
 $careEvalKey = Join-Path $env:LOCALAPPDATA 'CareContinuo/openai-api-key'
 uv run --locked python -m evals run --key-file $careEvalKey --output ../.local/agent-eval/compare --budget-usd 10
+```
+
+用保留了 `calls.jsonl` 和 `manifest.json` 的输出目录可直接离线重评。例如从上述运行结果生成汇总。
+
+```powershell
 uv run --locked python -m evals score --output ../.local/agent-eval/compare
 ```
 
-默认运行四组对照。`release-sol` 从 Git Tag `v0.1.5` 读取原提取和校验代码，`sol`、`astra`、`luna` 走当前代码。三组当前模型共用 `low` 推理设置、输入和输出结构。每组首轮 32 条，当前模型的关键用例额外运行两次。`--arms` 可选择子集。默认对照需完整 Git 检出以及本机已有 `v0.1.5` Tag。
+默认运行四组对照。`release-sol` 从本地 Git Tag `v0.1.5` 读取原提取和校验代码，`sol`、`astra`、`luna` 走当前代码。三组当前模型共用 `low` 推理设置、输入和输出结构。每组首轮 32 条，当前模型的关键用例额外运行两次。`--arms` 可选择子集。
 
 `calls.jsonl` 逐条保存诊断、合成候选、校验后结果、模型返回标识和实际用量。`manifest.json` 保存基线版本和输入文件 SHA-256，`summary.json` 提供汇总，`report.md` 提供逐例对照。同一输出目录仅续跑相同配置下尚未执行的记录。已保存的失败会进入分母。累计已知估算到达预算后停止新请求，在途请求和缺失用量可能使供应商账单与估算不同。
 
@@ -29,17 +39,17 @@ Sol 的本地验收线为至少 29/32 条整例通过、至少 7/8 条留出通�
 
 ## 运行环境统计
 
-V19 逐任务保存模型用量及反馈。运行汇总命令需指定运行中的 CareContinuo PostgreSQL 容器，时间区间使用北京时间，`--until` 当日排除。
+V19 逐任务保存模型用量及反馈。在 `agent` 目录运行汇总命令，`--container` 指向运行中的 CareContinuo PostgreSQL 容器。README 默认镜像项目的容器名为 `carecontinuo-image-postgres-1`。时间区间使用北京时间，`--since` 当日纳入，`--until` 当日排除。
 
 ```powershell
-uv run --locked python -m evals.runtime --container carecontinuo-postgres-1 --since 2026-12-10 --until 2026-12-11
+uv run --locked python -m evals.runtime --container carecontinuo-image-postgres-1 --since 2026-12-10 --until 2026-12-11
 ```
 
 模型调用记录与候选结果独立保存。资料更新、结果过期、错误输出及超时的统计依实际收到的用量或未知状态记录。`usageKnown` 和 `costKnown` 给出覆盖数量。历史任务可能只有模型名或业务状态。费用以 `agent/evals/rates.json` 的标准费率估算，推理 Token 已包含在输出用量，独立列出的值只用于分析。当前费率快照覆盖 Sol、Astra 和 Luna。
 
 「填入草稿」只预填界面。成功保存的第一个关联草稿版本计为采用，模型提供的类型、标题、说明、引用和日期任一改变计为修改后采用。医护补全模型未提供的日期、科室和审核人属于人工补录。明确不采用可由后续实际保存覆盖。一次候选只计一次，未作决定单列。该指标反映草稿的使用情况，审核和实际派发仍按随访记录核验。
 
-## 2026-12-10 本地验收
+## v0.1.6 模型对照结果
 
 | 配置 | 整例通过 | 留出集 | 关键失败 | P95 | 每通过样本估算 |
 |---|---:|---:|---:|---:|---:|
@@ -50,8 +60,10 @@ uv run --locked python -m evals.runtime --container carecontinuo-postgres-1 --si
 
 旧版失败包括合法空结果被记为失败，以及多提了与原文语义不符的事项。三款当前模型均正确提取首轮标注的 25 个事项及 3 组冲突，每款模型针对 13 条关键用例的 26 次额外调用均通过。Luna 在本样本集上达到降本条件，每通过样本的估算费用较 Sol 低约 95.2%，P95 低约 35.7%。Astra 在本样本集上与 Sol 的通过数相同，单位估算费用是 Sol 的约 4.25 倍。默认配置保留 Sol。
 
-完整复跑共 206 次请求，206 次均有 Token 用量，标准费率估算合计 US$0.8352844。首轮 206 次中的 14 次连接失败未取得用量。保存的完整复跑结果已成功离线重评。 [完整复跑报告](https://github.com/W205614/CareContinuo/releases/download/v0.1.6/agent-eval-report.md) · [机器可读汇总](https://github.com/W205614/CareContinuo/releases/download/v0.1.6/agent-eval-summary.json)
+2026-12-10 完整复跑共 206 次请求，206 次均有 token 用量，标准费率估算合计 US$0.8352844。此前首次整批运行有 14 次连接失败未取得用量。保存的复跑结果已成功离线重评。 [完整复跑报告](https://github.com/W205614/CareContinuo/releases/download/v0.1.6/agent-eval-report.md) · [机器可读汇总](https://github.com/W205614/CareContinuo/releases/download/v0.1.6/agent-eval-summary.json)
 
-通过 Java 验证、12 项 Python 测试、Web 类型检查与构建，以及 Agent、随访、复诊共 17 项 Playwright 回归。隔离 PostgreSQL 分别通过空库 V19 初始化和有既有草稿的 V18 升级。关闭 Agent 时仍可保存手工随访。从源码构建镜像时遇到 Alpine 软件源连接错误，隔离整栈使用 v0.1.5 运行镜像搭载本轮构建的 JAR、Web 静态产物和 Agent 源码完成验收。
+## 容器业务验收
 
-真实 Sol 和 Luna 分别在隔离环境通过提取、填入草稿、原样采用、独立医生审核、患者收到站内通知及跨患者访问拒绝。Sol 的业务请求实测为 660 输入、99 输出 Token，Luna 为 598 输入、117 输出 Token，含 24 推理 Token。两份用量和对应草稿关联均已从 V19 数据库核对。
+**正式镜像。** 在隔离 PostgreSQL 中恢复 V18 备份并升级到 V19。真实 Sol 完成 3 次请求，共 2,102 输入 token、373 输出 token。复诊及待查结果候选带有原文出处，随访员采纳后由独立医生审核派发。患者收到站内消息、反馈并预约复诊，接诊结果回流后由随访员核实。另一患者访问被拒绝。合法空结果进入 `NO_ACTION`，含两份原文的日期冲突进入 `CONFLICT` 并阻断派发。 [发布验收](首版验收记录.md#v016-agent-评测与发布验收)
+
+**发布前本地验收。** 在搭载本次应用产物的隔离容器中，Sol 和 Luna 均通过提取、采纳、审核和站内通知。此次 Sol 请求为 660 输入、99 输出 token，Luna 为 598 输入、117 输出 token，其中 24 个为推理 token。两次用量与草稿关联均在 V19 数据库中核对。

@@ -2,13 +2,18 @@
 
 ## 当前状态
 
-`v0.1.5` 是个人日常使用的正式基线。发布镜像包含 Tomcat 11.0.29 和已修补的 PostgreSQL 17.12。当前范围为单院多科室和合成数据，覆盖门诊预约与接诊、合成出院资料、版本化随访及跨科室交接、医护审核、站内通知、Agent 草稿和复诊回流。发布验收已完成，日常数据库使用 PostgreSQL 17.12 和 Flyway V18。 [需求文档](CareContinuo-需求文档.md) · [v0.1.5 发布验收](docs/首版验收记录.md#v015-预约与-agent-维护验收)
+`v0.1.6` 于 2026-12-10 完成发布和本机日常验收。发布版使用 Tomcat 11.0.29、PostgreSQL 17.12 和 Flyway V19。当前范围为单院多科室和合成数据，覆盖门诊预约与接诊、合成出院资料、版本化随访及跨科室交接、医护审核、站内通知、Agent 草稿和复诊回流。 [需求文档](CareContinuo-需求文档.md) · [v0.1.6 发布验收](docs/首版验收记录.md#v016-agent-评测与发布验收)
 
-[历史验收记录](docs/首版验收记录.md)保存各版本的角色流程、真实模型和恢复证据。[架构改进回归 CI](https://github.com/W205614/CareContinuo/actions/runs/44885455107)覆盖待办授权、Agent 到期保护、资料更正与通知、复诊日期和科室及 E2E 环境隔离。
+发布 Tag 对应 `ccde195dfa90d2aebb00f348d3a4c0d45cf9dceb`，其后在 `main` 维护安装说明和验收记录。首次安装检出该 Tag，从 Release 获取 `compose.release.yaml`，与该 Tag 的 `compose.yaml` 配套使用。按 README 以 `carecontinuo-image` 启动，默认访问 `http://127.0.0.1:18080`。可用 `docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml ps` 核对新安装的四个服务，用 `curl -fsS http://127.0.0.1:18080/api/v1/status` 检查数据库就绪。 [v0.1.6 Release](https://github.com/W205614/CareContinuo/releases/tag/v0.1.6) · [快速开始](README.md#快速开始)
 
-发布 Tag 对应 `e4b3d51b3589752926d52568484abee951bd44f5`，其后在 `main` 维护安装说明和验收记录。首次安装检出该 Tag，从 [v0.1.5 Release](https://github.com/W205614/CareContinuo/releases/tag/v0.1.5) 获取 `compose.release.yaml`，按 [README](README.md#快速开始) 使用与该文件配套的 `compose.yaml`。默认访问 `http://127.0.0.1:18080`。同一项目后续启动沿用原项目名、卷和覆盖文件。可用 `docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml ps` 核对新安装的四个服务，用 `curl -fsS http://127.0.0.1:18080/api/v1/status` 检查数据库就绪。
+### v0.1.6 本次改动与验收
 
-v0.1.5 完成正式镜像匿名拉取、300 人并发预约、Worker 与数据库恢复、真实模型及本机日常升级验收。本机日常环境保留原数据卷、配置与备份，升级后恢复停止。 [维护验收](docs/首版验收记录.md#v015-预约与-agent-维护验收)
+- Flyway V19 增加模型调用用量和候选采纳记录。Agent 返回合法空结果时标记 `NO_ACTION`，候选复诊日期需有出处，当前资料存在待核实冲突时暂停派发。32 条合成样本支持旧版 Sol 基线、Sol/Astra/Luna 对照和离线重评。本轮完整复跑 206 次调用均有用量记录，Sol 首轮整例由 22/32 提升到 32/32。默认模型保留 `gpt-6.2-sol`，默认 Compose 仍由人工起草，按需叠加 `compose.live.yaml`。 [评测与成本](docs/Agent评测与成本.md) · [发布版评测报告](https://github.com/W205614/CareContinuo/releases/download/v0.1.6/agent-eval-report.md)
+- 四张 GHCR 镜像可匿名按摘要拉取。候选 CI 通过 33 项浏览器用例和预生产回归。以 Go 1.27.5 重建 PostgreSQL 镜像的 `gosu` 后通过制品扫描。正式镜像首装通过 5 项浏览器用例。隔离库从 V18 恢复后升级至 V19，并核对 12 张已有核心业务表。 [候选验证](https://github.com/W205614/CareContinuo/actions/runs/48525868570/attempts/2) · [OCI 发布](https://github.com/W205614/CareContinuo/actions/runs/48529268791)
+- **正式容器真实 Sol 已验收。** 在隔离环境用合成数据完成放号、预约、改约、签到、接诊和返诊计划交接。`READY` 返回带逐字出处的复诊与待查结果候选，随访员采纳并送审，由独立医生审核派发。患者收到站内消息、反馈并能看到检查结果进度，另一个患者访问返回 `404`。同一随访关联复诊预约，再次接诊后结果回流并由随访员核实。
+- 同次验收还验证了 `NO_ACTION` 和 `CONFLICT`。两份资料的日期冲突保留双方原文，有冲突的草稿即使审核通过，派发仍返回 `409`。三次模型调用均由 V19 用量记录核对，合计 2,102 输入 token、373 输出 token。 [正式容器验收](docs/首版验收记录.md#v016-agent-评测与发布验收)
+
+各版本验收证据见[历史验收记录](docs/首版验收记录.md)。待办授权、Agent 到期保护、资料更正与通知、复诊日期和科室及 E2E 环境隔离的历史验证见[架构改进回归 CI](https://github.com/W205614/CareContinuo/actions/runs/44885455107)。
 
 ## 模块边界
 
