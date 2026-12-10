@@ -176,8 +176,34 @@ docker compose -p carecontinuo-source -f compose.yaml stop
 
 ### 升级现有实例
 
-1. 记录原 Compose 项目名、数据库卷、端口及配置。切换前备份 PostgreSQL，并在独立数据库验证可恢复。
+1. 记录原 Compose 项目名、数据库卷、端口及配置。切换前按[日常容器备份与恢复](#日常容器备份与恢复)备份 PostgreSQL，并验证备份可恢复。
 2. 获取 `v0.1.6` 的 `compose.yaml` 和同一 Release 的 `compose.release.yaml`。沿用原项目名、数据库卷和本机配置。启用真实模型的实例继续叠加该 Tag 的 `compose.live.yaml`。若本次切换模型网络的配置，可在备份后用原编排执行不带 `-v` 的 `down`，让 Compose 重建网络并保留数据卷。
-3. 按[镜像安装命令](#拉取-v016-镜像)拉取和启动，将示例 `-p carecontinuo-image` 换成原项目名。API 启动时迁移到 V19。确认四个服务健康，并读取升级前已有的预约和随访。需要回退时，先在独立数据库恢复迁移前备份，再用兼容版本核对。 [备份与恢复原则](docs/预生产部署与验收.md#升级备份和恢复) · [V18 升级验收](docs/首版验收记录.md#v016-agent-评测与发布验收)
+3. 按[镜像安装命令](#拉取-v016-镜像)拉取和启动，将示例 `-p carecontinuo-image` 换成原项目名。API 启动时迁移到 V19。确认四个服务健康，并读取升级前已有的预约和随访。需要回退时，使用迁移前备份及对应的应用版本。 [V18 升级验收](docs/首版验收记录.md#v016-agent-评测与发布验收)
+
+### 日常容器备份与恢复
+
+以下命令适用于默认镜像项目 `carecontinuo-image`。项目名为 `carecontinuo` 或其他名称时，对应替换容器名前缀。备份前记录当前发行版、镜像摘要和配置文件。选择维护时段停止 Web 和 API，保留 PostgreSQL 运行。在仓库外的备份目录执行命令，每次备份使用独立的主机文件名。
+
+```sh
+docker stop carecontinuo-image-web-1 carecontinuo-image-api-1
+docker start carecontinuo-image-postgres-1
+docker exec carecontinuo-image-postgres-1 pg_dump -U carecontinuo -d carecontinuo -Fc "--exclude-table-data=spring_session*" -f /tmp/carecontinuo-backup.dump
+docker cp carecontinuo-image-postgres-1:/tmp/carecontinuo-backup.dump ./carecontinuo-before-upgrade.dump
+docker exec carecontinuo-image-postgres-1 psql -X -v ON_ERROR_STOP=1 -U carecontinuo -d carecontinuo -c "SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank DESC LIMIT 1; SELECT count(*) FROM appointment; SELECT count(*) FROM followup_task;"
+```
+
+逐条执行，遇到错误先排查。记录备份时的 Flyway 版本、预约数和随访数。备份保留业务数据，排除登录会话数据，恢复后需要重新登录。将备份文件的 SHA-256 与文件一同保存，PowerShell 可用 `Get-FileHash ./carecontinuo-before-upgrade.dump`，Linux 可用 `sha256sum ./carecontinuo-before-upgrade.dump`。
+
+恢复前核对 SHA-256。在备份对应版本的编排目录执行以下命令，将备份文件替换为实际路径。使用未占用的项目名及全新数据库卷，示例为 `carecontinuo-restore` 和 `carecontinuo-restore_pgdata`。沿用原数据库配置，先只启动 PostgreSQL。
+
+```sh
+docker compose -p carecontinuo-restore -f compose.yaml -f compose.release.yaml pull postgres
+docker compose -p carecontinuo-restore -f compose.yaml -f compose.release.yaml up --no-build --wait postgres
+docker cp "/path/to/carecontinuo-before-upgrade.dump" carecontinuo-restore-postgres-1:/tmp/carecontinuo-backup.dump
+docker exec carecontinuo-restore-postgres-1 pg_restore -U carecontinuo -d carecontinuo --single-transaction /tmp/carecontinuo-backup.dump
+docker exec carecontinuo-restore-postgres-1 psql -X -v ON_ERROR_STOP=1 -U carecontinuo -d carecontinuo -c "SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank DESC LIMIT 1; SELECT count(*) FROM appointment; SELECT count(*) FROM followup_task;"
+```
+
+与备份时的结果对照。仅做恢复演练时，核对后用相同的 Compose 参数执行 `stop`。需要恢复服务时，先释放原 Web 端口，再用相同的恢复项目名、备份对应版本的编排和原本机配置执行 `pull` 和 `up --no-build --wait`，两条命令均省略末尾的 `postgres`。原实例启用了真实模型时，继续叠加同版本的 `compose.live.yaml`。确认四个服务健康并登录核对已有预约及随访，保留原项目数据库卷以便回查。
 
 [需求文档](CareContinuo-需求文档.md) · [开发交接](AGENTS.md) · [GitHub Issues](https://github.com/W205614/CareContinuo/issues) · [安全政策](SECURITY.md) · [项目 MIT 许可证](LICENSE) · [Maven Wrapper 许可](.mvn/wrapper/LICENSE) · [Maven Wrapper 声明](.mvn/wrapper/NOTICE)

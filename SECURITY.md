@@ -4,7 +4,11 @@
 
 通过 [GitHub 私密漏洞报告](https://github.com/W205614/CareContinuo/security/advisories/new) 联系维护者。请描述受影响的提交或分支、组件、影响范围及使用合成数据的最小复现。凭据、真实病历和个人信息应从附件、日志和截图中移除。一般功能建议可以使用仓库 Issue。
 
-维护者会核实报告、与报告人协调修复和披露，再通过 GitHub 通知受影响的使用者。当前维护范围为 `main` 和正在评审的首版开发分支。
+维护者会核实报告、与报告人协调修复和披露，再通过 GitHub 通知受影响的使用者。
+
+## 安全维护范围
+
+安全维护覆盖 `main` 和最新稳定发布版。修复在 `main` 上维护，使用发布镜像的用户可通过 GitHub Releases 升级至包含修复的版本。报告镜像中的问题时，请附 Release 版本及镜像摘要。 [最新稳定发布版](https://github.com/W205614/CareContinuo/releases/latest)
 
 ## 可验证的使用范围
 
