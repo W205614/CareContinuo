@@ -1,6 +1,9 @@
+import json
 from decimal import Decimal
 
-from evals.report import estimate
+import pytest
+
+from evals.report import estimate, write_report
 from evals.scoring import load_cases, score
 
 
@@ -37,3 +40,22 @@ def test_estimated_cost_counts_reasoning_inside_output_and_preserves_unknown_usa
     assert estimate("gpt-6.2-sol", usage) == Decimal("0.001315")
     assert estimate("gpt-6.2-sol", {**usage, "cachedInputTokens": None}) is None
     assert estimate("unknown-model", usage) is None
+
+
+@pytest.mark.parametrize(("arm", "accepted"), [("luna", False), ("release-sol", True)])
+def test_complete_evaluation_requires_selected_current_model_to_pass(tmp_path, arm, accepted):
+    cases = load_cases()
+    failure = {"error": "MODEL_TIMEOUT"}
+    rows = [
+        {"arm": arm, "case": case["id"], "split": case["split"], "group": case["group"], "repeat": 1,
+         **failure, "score": score(case, failure)}
+        for case in cases
+    ]
+
+    assert write_report(tmp_path, cases, rows, [arm], 1, {}) is accepted
+    summary = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    assert summary["complete"]
+    assert not summary["models"][arm]["qualityGate"]
+    report = (tmp_path / "report.md").read_text(encoding="utf-8")
+    acceptance = "历史对照" if accepted else "未通过"
+    assert f"| {arm} | {acceptance} |" in report
