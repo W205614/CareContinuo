@@ -2,7 +2,7 @@
 
 CareContinuo 面向单院多科室的门诊和出院随访。患者可以从同一工作台处理预约、查看医护确认的随访安排，并在复诊后收到核实结果。医护从草稿回到出院资料原文，核对后再派发。运营可以处理放号、停诊及后续联络。
 
-**本页安装说明对应 [v0.1.6](https://github.com/W205614/CareContinuo/releases/tag/v0.1.6)，镜像平台为 Linux amd64。** 本版本用于个人日常使用、合成演示和合成预生产。
+**本页安装说明对应 [v0.1.7](https://github.com/W205614/CareContinuo/releases/tag/v0.1.7)，镜像平台为 Linux amd64。** 本版本用于个人日常使用、合成演示和合成预生产。
 
 [快速开始](#快速开始) · [完整随访体验](#完整随访体验) · [新版前端实拍](#新版前端实拍) · [架构与代码入口](#架构与代码入口) · [开发与验收](#开发与验收)
 
@@ -24,7 +24,7 @@ CareContinuo 面向单院多科室的门诊和出院随访。患者可以从同�
 
 | 路线 | 何时使用 |
 | --- | --- |
-| [拉取 v0.1.6 镜像](#拉取-v016-镜像) | 直接体验固定版本，免去应用镜像构建 |
+| [拉取 v0.1.7 镜像](#拉取-v017-镜像) | 直接体验固定版本，免去应用镜像构建 |
 | [从源码构建](#从源码构建) | 在发布 Tag 上自行构建，或修改检出的源码 |
 | [宿主开发](CONTRIBUTING.md#宿主源码开发) | 使用 Vite 热更新、Java 断点或独立调试 Agent |
 
@@ -36,24 +36,24 @@ CareContinuo 面向单院多科室的门诊和出院随访。患者可以从同�
 
 ### 启动
 
-#### 拉取 v0.1.6 镜像
+#### 拉取 v0.1.7 镜像
 
-从空目录开始。源码标签固定镜像构建时的源码及 `compose.yaml`。在 Windows PowerShell 中可用 `curl.exe` 执行下载命令。 [v0.1.6 发布页](https://github.com/W205614/CareContinuo/releases/tag/v0.1.6)
+从空目录开始。源码标签固定镜像构建时的源码及 `compose.yaml`。在 Windows PowerShell 中可用 `curl.exe` 执行下载命令。 [v0.1.7 发布页](https://github.com/W205614/CareContinuo/releases/tag/v0.1.7)
 
 ```sh
-git clone --branch v0.1.6 --depth 1 https://github.com/W205614/CareContinuo.git CareContinuo-v0.1.6
-cd CareContinuo-v0.1.6
-curl -fL https://github.com/W205614/CareContinuo/releases/download/v0.1.6/compose.release.yaml -o compose.release.yaml
+git clone --branch v0.1.7 --depth 1 https://github.com/W205614/CareContinuo.git CareContinuo-v0.1.7
+cd CareContinuo-v0.1.7
+curl -fL https://github.com/W205614/CareContinuo/releases/download/v0.1.7/compose.release.yaml -o compose.release.yaml
 docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml pull
 docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml up --no-build --wait
 ```
 
-`web`、`api`、`agent` 和 `postgres` 四张镜像可从 GHCR 匿名拉取，覆盖文件按摘要锁定它们。API 内含 Tomcat 11.0.29，启动时将 PostgreSQL 17.12 数据库迁移至 Flyway V19。已有实例请先按[升级现有实例](#升级现有实例)备份。 [镜像摘要](https://github.com/W205614/CareContinuo/releases/download/v0.1.6/images.json) · [附件 SHA-256](https://github.com/W205614/CareContinuo/releases/download/v0.1.6/SHA256SUMS) · [第三方许可](https://github.com/W205614/CareContinuo/releases/download/v0.1.6/THIRD-PARTY.md)
+`web`、`api`、`agent` 和 `postgres` 四张镜像可从 GHCR 匿名拉取，覆盖文件按摘要锁定它们。Web 使用 Nginx 1.30.9，API 使用 Tomcat 11.0.30，数据库使用 PostgreSQL 17.12。Flyway 在启动时核对架构版本，按需迁移至 V19。已有实例请先按[升级现有实例](#升级现有实例)备份。 [镜像摘要](https://github.com/W205614/CareContinuo/releases/download/v0.1.7/images.json) · [附件 SHA-256](https://github.com/W205614/CareContinuo/releases/download/v0.1.7/SHA256SUMS) · [第三方许可](https://github.com/W205614/CareContinuo/releases/download/v0.1.7/THIRD-PARTY.md)
 
 #### 从源码构建
 
 ```sh
-git clone --branch v0.1.6 --depth 1 https://github.com/W205614/CareContinuo.git CareContinuo
+git clone --branch v0.1.7 --depth 1 https://github.com/W205614/CareContinuo.git CareContinuo
 cd CareContinuo
 docker compose -p carecontinuo-source up --build --wait
 ```
@@ -98,7 +98,7 @@ Compose 按当前检出的文件构建应用和数据库镜像。本机已有源
 
 准备可访问 OpenAI API 的账号和本机密钥文件。以下命令以只读方式挂载该文件，调用会产生模型用量，请使用合成资料。`OPENAI_MODEL` 默认是 `gpt-6.2-sol`，可按账号可用的模型调整。
 
-**发布镜像路线**在拉取镜像的 Tag 目录中执行。保留 `compose.release.yaml` 的固定镜像摘要，追加 `compose.live.yaml` 后，API 接受提取请求，Agent 获得访问模型所需的网络和只读密钥。 [拉取 v0.1.6 镜像](#拉取-v016-镜像)
+**发布镜像路线**在拉取镜像的 Tag 目录中执行。保留 `compose.release.yaml` 的固定镜像摘要，追加 `compose.live.yaml` 后，API 接受提取请求，Agent 获得访问模型所需的网络和只读密钥。 [拉取 v0.1.7 镜像](#拉取-v017-镜像)
 
 ```powershell
 $env:CARE_OPENAI_KEY_FILE = (Resolve-Path "$env:LOCALAPPDATA/CareContinuo/openai-api-key").Path
@@ -107,7 +107,7 @@ docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml -f 
 
 Linux 或 macOS 终端可用 `export CARE_OPENAI_KEY_FILE=/本机绝对路径/openai-api-key` 设置已有密钥文件。**源码路线**在源码根目录设置同一变量，再运行 `docker compose -p carecontinuo-source -f compose.yaml -f compose.live.yaml up --build --wait`。
 
-按上面的随访体验放号并登记资料。写合成小结时，把「约定日期」替换为已放号时段的北京时间日期，并在原文中保留复诊科室。随访员点击「从当前资料提取」，核对引用和日期后点「填入草稿」。补齐审核医生、复诊科室和独立的完成期限，保存后继续审核、派发和复诊。正式镜像已用真实 Sol 验证这条链路，也验证了合法空结果和冲突阻断。 [v0.1.6 真实模型验收](docs/首版验收记录.md#v016-agent-评测与发布验收)
+按上面的随访体验放号并登记资料。写合成小结时，把「约定日期」替换为已放号时段的北京时间日期，并在原文中保留复诊科室。随访员点击「从当前资料提取」，核对引用和日期后点「填入草稿」。补齐审核医生、复诊科室和独立的完成期限，保存后继续审核、派发和复诊。v0.1.6 正式镜像已用真实 Sol 验证这条链路，也验证了合法空结果和冲突阻断。 [v0.1.6 真实模型验收](docs/首版验收记录.md#v016-agent-评测与发布验收)
 
 ## 新版前端实拍
 
@@ -156,6 +156,7 @@ Spring Boot 负责对象授权、号源库存、资料版本和人工审核。�
 
 ## 开发与验收
 
+- **v0.1.7 安全补丁验收**覆盖四张镜像和 API 内的 Java 组件扫描、33 项浏览器用例、3 项合成预生产用例及正式镜像首装与 V19 数据核对。 [安全补丁验收](docs/首版验收记录.md#v017-安全补丁与验收)
 - **v0.1.6 Agent 评测**在同一组 32 条合成样本上，Sol 的首轮整例通过数从 `v0.1.5` 的 22 提升到 32。本版记录每次模型调用的 token 用量与候选采纳情况，默认模型保留 Sol。 [评测与成本](docs/Agent评测与成本.md) · [发布版评测报告](https://github.com/W205614/CareContinuo/releases/download/v0.1.6/agent-eval-report.md)
 - **v0.1.6 发布验收**通过 33 项 CI 浏览器用例、合成预生产回归、正式镜像空库首装、V18 升 V19 和真实模型闭环。 [v0.1.6 验收](docs/首版验收记录.md#v016-agent-评测与发布验收) · [历史验收](docs/首版验收记录.md)
 - **宿主开发**使用 Java 21、Python 3.13 与 uv、Node.js 24 和独立 PostgreSQL。 [启动与测试命令](CONTRIBUTING.md)
@@ -177,8 +178,8 @@ docker compose -p carecontinuo-source -f compose.yaml stop
 ### 升级现有实例
 
 1. 记录原 Compose 项目名、数据库卷、端口及配置。切换前按[日常容器备份与恢复](#日常容器备份与恢复)备份 PostgreSQL，并验证备份可恢复。
-2. 获取 `v0.1.6` 的 `compose.yaml` 和同一 Release 的 `compose.release.yaml`。沿用原项目名、数据库卷和本机配置。启用真实模型的实例继续叠加该 Tag 的 `compose.live.yaml`。若本次切换模型网络的配置，可在备份后用原编排执行不带 `-v` 的 `down`，让 Compose 重建网络并保留数据卷。
-3. 按[镜像安装命令](#拉取-v016-镜像)拉取和启动，将示例 `-p carecontinuo-image` 换成原项目名。API 启动时迁移到 V19。确认四个服务健康，并读取升级前已有的预约和随访。需要回退时，使用迁移前备份及对应的应用版本。 [V18 升级验收](docs/首版验收记录.md#v016-agent-评测与发布验收)
+2. 获取 `v0.1.7` 的 `compose.yaml` 和同一 Release 的 `compose.release.yaml`。沿用原项目名、数据库卷和本机配置。启用真实模型的实例继续叠加该 Tag 的 `compose.live.yaml`。若本次切换模型网络的配置，可在备份后用原编排执行不带 `-v` 的 `down`，让 Compose 重建网络并保留数据卷。
+3. 按[镜像安装命令](#拉取-v017-镜像)拉取和启动，将示例 `-p carecontinuo-image` 换成原项目名。API 启动时通过 Flyway 核对并按需迁移至 V19。确认四个服务健康，并读取升级前已有的预约和随访。需要回退时，使用迁移前备份及对应的应用版本。 [V18 升级验收](docs/首版验收记录.md#v016-agent-评测与发布验收)
 
 ### 日常容器备份与恢复
 

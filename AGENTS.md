@@ -2,11 +2,11 @@
 
 ## 当前状态
 
-`v0.1.6` 于 2026-12-10 完成发布和本机日常验收。发布版使用 Tomcat 11.0.29、PostgreSQL 17.12 和 Flyway V19。当前范围为单院多科室和合成数据，覆盖门诊预约与接诊、合成出院资料、版本化随访及跨科室交接、医护审核、站内通知、Agent 草稿和复诊回流。 [需求文档](CareContinuo-需求文档.md) · [v0.1.6 发布验收](docs/首版验收记录.md#v016-agent-评测与发布验收)
+`v0.1.7` 于 2026-12-11 发布。Web 使用 Nginx 1.30.9，API 使用 Tomcat 11.0.30，数据库为 PostgreSQL 17.12 和 Flyway V19。项目面向单院多科室及合成数据，覆盖门诊预约与接诊、出院资料、随访及跨科室交接、医护审核、站内通知、Agent 草稿和复诊回流。 [需求文档](CareContinuo-需求文档.md) · [v0.1.7 验收](docs/首版验收记录.md#v017-安全补丁与验收)
 
-发布 Tag 对应 `ccde195dfa90d2aebb00f348d3a4c0d45cf9dceb`，其后在 `main` 维护安装说明和验收记录。首次安装检出该 Tag，从 Release 获取 `compose.release.yaml`，与该 Tag 的 `compose.yaml` 配套使用。按 README 以 `carecontinuo-image` 启动，默认访问 `http://127.0.0.1:18080`。可用 `docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml ps` 核对新安装的四个服务，用 `curl -fsS http://127.0.0.1:18080/api/v1/status` 检查数据库就绪。 [v0.1.6 Release](https://github.com/W205614/CareContinuo/releases/tag/v0.1.6) · [快速开始](README.md#快速开始)
+发布 Tag 对应 `41600f88043a0baa42a29729f121fa096f15c9ff`，其后在 `main` 维护安装说明和验收记录。首次安装检出该 Tag，从 Release 获取 `compose.release.yaml`，与该 Tag 的 `compose.yaml` 配套使用。按 README 以 `carecontinuo-image` 启动，默认访问 `http://127.0.0.1:18080`。可用 `docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml ps` 核对新安装的四个服务，用 `curl -fsS http://127.0.0.1:18080/api/v1/status` 检查数据库就绪。 [v0.1.7 Release](https://github.com/W205614/CareContinuo/releases/tag/v0.1.7) · [快速开始](README.md#快速开始)
 
-### v0.1.6 本次改动与验收
+### v0.1.6 历史发布与验收
 
 - Flyway V19 增加模型调用用量和候选采纳记录。Agent 返回合法空结果时标记 `NO_ACTION`，候选复诊日期需有出处，当前资料存在待核实冲突时暂停派发。32 条合成样本支持旧版 Sol 基线、Sol/Astra/Luna 对照和离线重评。本轮完整复跑 206 次调用均有用量记录，Sol 首轮整例由 22/32 提升到 32/32。默认模型保留 `gpt-6.2-sol`，默认 Compose 仍由人工起草，按需叠加 `compose.live.yaml`。 [评测与成本](docs/Agent评测与成本.md) · [发布版评测报告](https://github.com/W205614/CareContinuo/releases/download/v0.1.6/agent-eval-report.md)
 - 四张 GHCR 镜像可匿名按摘要拉取。候选 CI 通过 33 项浏览器用例和预生产回归。以 Go 1.27.5 重建 PostgreSQL 镜像的 `gosu` 后通过制品扫描。正式镜像首装通过 5 项浏览器用例。隔离库从 V18 恢复后升级至 V19，并核对 12 张已有核心业务表。 [候选验证](https://github.com/W205614/CareContinuo/actions/runs/48525868570/attempts/2) · [OCI 发布](https://github.com/W205614/CareContinuo/actions/runs/48529268791)
@@ -49,6 +49,6 @@
 
 ## 日常维护
 
-以 `v0.1.6` 作为本机单院多科室、合成数据的日常维护基线。日常维护以可复现的故障、适用于当前制品的安全公告、关键依赖停止支持或明确的新需求为触发条件。日常问题反馈请附版本、角色和可用合成数据复现的步骤。 [反馈入口](https://github.com/W205614/CareContinuo/issues)
+以 `v0.1.7` 作为本机单院多科室、合成数据的日常维护基线。日常维护以可复现的故障、适用于当前制品的安全公告、关键依赖停止支持或明确的新需求为触发条件。日常问题反馈请附版本、角色和可用合成数据复现的步骤。 [反馈入口](https://github.com/W205614/CareContinuo/issues)
 
 改动 Agent 提示词、提取校验或默认模型时，先运行离线测试和标注检查，再按影响范围用合成数据完成模型对照。改动数据库版本或切换发布镜像前，按现有流程备份并在独立数据库恢复验证。 [Agent 评测](docs/Agent评测与成本.md) · [备份与恢复](README.md#日常容器备份与恢复)
