@@ -6,6 +6,12 @@ CareContinuo 面向单院多科室的门诊和出院随访。患者可以从同�
 
 [快速开始](#快速开始) · [完整随访体验](#完整随访体验) · [新版前端实拍](#新版前端实拍) · [架构与代码入口](#架构与代码入口) · [开发与验收](#开发与验收)
 
+## 医护审核实拍
+
+审核随访草稿时，医生可以打开「定位原文」，核对复诊安排引用的文字和资料版本。下图是 v0.1.1 使用合成资料的隔离实拍。默认本地演示可走完人工起草、审核和派发流程，无需模型密钥。[按步骤体验随访](#完整随访体验)
+
+![医生审核随访草稿时打开出院资料原文定位对话框](docs/images/workspace-redesign/staff-source-review.webp)
+
 ## 可以做什么
 
 | 使用者 | 实际能力 |
@@ -116,15 +122,11 @@ Linux 或 macOS 终端可用 `export CARE_OPENAI_KEY_FILE=/本机绝对路径/op
 ![新版诊程桥登录页，左侧显示门诊、出院随访和复诊导视，右侧为登录表单](docs/images/workspace-redesign/login.webp)
 
 <details>
-<summary>查看患者首页、医护原文定位与核实结果</summary>
+<summary>查看患者首页与核实结果</summary>
 
 患者首页显示刚预约的复诊及待完成随访。
 
 ![新版患者工作台显示实际预约、待完成随访和快捷导航](docs/images/workspace-redesign/patient-workspace.webp)
-
-陈医生在派发前打开资料出处，定位合成出院小结的原文。
-
-![医生审核随访草稿时打开原文定位对话框](docs/images/workspace-redesign/staff-source-review.webp)
 
 患者在手机上查看已核实的随访、复诊接诊记录及反馈。
 
