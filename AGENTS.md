@@ -15,10 +15,11 @@
 
 各版本验收证据见[历史验收记录](docs/首版验收记录.md)。待办授权、Agent 到期保护、资料更正与通知、复诊日期和科室及 E2E 环境隔离的历史验证见[架构改进回归 CI](https://github.com/W205614/CareContinuo/actions/runs/44885455107)。
 
+### v0.1.7 收尾与本机交接
 
-### 本机留存的验收证据
-
-日常真实模型运行记录、镜像切换和冷启动记录、V18/V19 数据库备份及恢复核对记录，以及日常启动脚本，仅在维护本机的 `.local/` 目录可查。公开资料见[发布验收记录](docs/首版验收记录.md#v016-agent-评测与发布验收)和[日常容器备份与恢复步骤](README.md#日常容器备份与恢复)。
+- 2026-12-11 复核最新 Release、五个发布附件的 SHA-256 及四张 GHCR 镜像摘要。正式候选的回归、完整扫描和 OCI 发布均已通过，扫描记录中的各严重级别漏洞及密钥发现均为 0。 [发布验收](docs/首版验收记录.md#v017-安全补丁与验收) · [镜像清单](https://github.com/W205614/CareContinuo/releases/download/v0.1.7/images.json)
+- 本机日常项目 `carecontinuo` 使用四张 `v0.1.7` 发布镜像，沿用 `carecontinuo_pgdata` 和 Flyway V19。切换验收通过后四个容器已停止，复核时端口 `18080` 未监听。维护本机可从仓库根目录运行 `.local/maintenance/carecontinuo-agent-eval-v19.ps1`，该脚本使用 `.local/maintenance/compose.v0.1.7.yaml`。
+- 本机扫描、备份恢复、空库首装及日常切换回执位于 `.local/release-v017/`。升级前的 V19 备份保存在 `%LOCALAPPDATA%/CareContinuo/backups/v0.1.7/`，复核的 SHA-256 与已通过恢复验收的记录一致。 [备份与恢复步骤](README.md#日常容器备份与恢复)
 
 ## 模块边界
 
