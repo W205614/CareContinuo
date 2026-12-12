@@ -8,7 +8,7 @@ from app.main import app
 class TestModel:
     def extract(self, job: Job) -> Result:
         first = job.fragments[0]
-        evidence = Reference(segmentId=first.id, quote=first.excerpt)
+        evidence = Reference(segmentId=first.id, quote=first.excerpt.removeprefix("[quoted] "))
         attempt = Attempt(requestedModel="fixture", returnedModel="fixture", requestId=f"fixture-{job.jobId}", elapsedMs=12,
                           usage=Usage(inputTokens=80, outputTokens=20, cachedInputTokens=0, reasoningTokens=4))
         if "[timeout]" in first.excerpt:

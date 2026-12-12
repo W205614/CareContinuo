@@ -9,6 +9,7 @@ import AgentSuggestions, { type Candidate, type CandidateOrigin } from './AgentS
 import FollowupRequests from './FollowupRequests.vue'
 import FollowupHandoffs from './FollowupHandoffs.vue'
 import FollowupTaskList from './FollowupTaskList.vue'
+import AgentAdoptionReview from './AgentAdoptionReview.vue'
 import RevisionReview from './RevisionReview.vue'
 import SourceCitations from './SourceCitations.vue'
 import FollowupDraftForm, { type FollowupDraft } from './FollowupDraftForm.vue'
@@ -31,6 +32,7 @@ const sources = ref<Source[]>([])
 const detail = ref<Followup>()
 const editing = ref<number>()
 const agentOrigin = ref<CandidateOrigin>()
+const draftForm = ref<InstanceType<typeof FollowupDraftForm>>()
 const agentSuggestions = ref<InstanceType<typeof AgentSuggestions>>()
 const listVersion = ref(0)
 const handoffAssignees = ref<HandoffAssignee[]>()
@@ -53,10 +55,18 @@ const slotWatch = ref<RevisitWatch>()
 const filters = ref<RevisitFilters>({})
 let taskLoad = 0
 const revisitSlot = ref(0)
-const draft = ref<FollowupDraft>({ reviewerId: 0, kind: 'REVISIT', title: '', instructions: '', dueAt: '',
-  revisitFrom: '', revisitTo: '', revisitDepartmentId: 0, segmentIds: [], manualReference: '' })
+function blankDraft(reviewerId: number): FollowupDraft {
+  return { reviewerId, kind: 'REVISIT', title: '', instructions: '', dueAt: '',
+    revisitFrom: '', revisitTo: '', revisitDepartmentId: 0, segmentIds: [], manualReference: '' }
+}
+const draft = ref(blankDraft(0))
+function clearDraft() {
+  agentOrigin.value = undefined
+  draft.value = blankDraft(draft.value.reviewerId)
+}
 const action = ref({ name: '', note: '', newOwnerId: 0, closureReason: 'UNREACHABLE', encounterId: 0 })
 const currentDocuments = computed(() => documents.value.filter((row, index, rows) => rows.findIndex((item) => item.id === row.id) === index))
+const drafting = computed(() => !!detail.value && ['DRAFT', 'IN_REVIEW', 'APPROVED'].includes(detail.value.status))
 const active = computed(() => !!detail.value && ['DISPATCHED', 'PATIENT_REPLIED'].includes(detail.value.status))
 const canEdit = computed(() => !!detail.value && ['DRAFT', 'APPROVED'].includes(detail.value.status) && detail.value.ownerId === props.actor.id)
 const canManage = computed(() => !!detail.value && !['VERIFIED', 'CLOSED'].includes(detail.value.status) && detail.value.ownerId === props.actor.id)
@@ -133,17 +143,8 @@ async function run(write: () => Promise<unknown>, message: string) {
 
 async function chooseEpisode(id: number) {
   if (episodeId.value !== id) {
-    if (agentOrigin.value) {
-      draft.value.title = ''
-      draft.value.instructions = ''
-      draft.value.dueAt = ''
-      draft.value.revisitFrom = ''
-      draft.value.revisitTo = ''
-      draft.value.revisitDepartmentId = 0
-      draft.value.manualReference = ''
-    }
-    agentOrigin.value = undefined
-    draft.value.segmentIds = []
+    clearDraft()
+    notice.value = ''
     doc.value = { documentId: 0, title: '', text: '' }
     selectedFile.value = undefined
     fileKey.value++
@@ -224,6 +225,7 @@ async function showTask(id: number) {
   const load = ++taskLoad
   error.value = ''
   if (detail.value?.id !== id) {
+    if (editing.value) clearDraft()
     editing.value = undefined
     detail.value = undefined
     bookingError.value = ''
@@ -273,6 +275,7 @@ async function edit(item: Followup) {
     }
   } else {
     await chooseEpisode(item.episodeId)
+    if (detail.value?.id !== item.id || episodeId.value !== item.episodeId) return
   }
   editing.value = item.id
   const shanghaiDate = new Date(new Date(item.dueAt).getTime() + 8 * 3_600_000)
@@ -282,6 +285,8 @@ async function edit(item: Followup) {
     revisitDepartmentId: item.revisitDepartmentId ?? 0,
     segmentIds: item.sources.map((source) => source.id).filter((id) => sources.value.some((source) => source.id === id)),
     manualReference: item.manualReference ?? '' }
+  await nextTick()
+  draftForm.value?.focusForm()
 }
 
 async function chooseHandoffAssignee() {
@@ -331,25 +336,25 @@ function saveDraft() {
       const result = await mutate<{ id: number }>('/followups', { episodeId: episodeId.value, reviewerId: draft.value.reviewerId, draft: data, agentOrigin: agentOrigin.value })
       await showTask(result.id)
     }
-    draft.value.title = ''
-    draft.value.instructions = ''
-    draft.value.manualReference = ''
-    draft.value.segmentIds = []
-    draft.value.revisitFrom = ''
-    draft.value.revisitTo = ''
-    draft.value.revisitDepartmentId = 0
-    if (agentOrigin.value) await agentSuggestions.value?.refresh()
-    agentOrigin.value = undefined
+    const usedCandidate = !!agentOrigin.value
+    clearDraft()
+    if (usedCandidate) await agentSuggestions.value?.refresh()
+    await nextTick()
+    document.getElementById('followup-target')?.focus()
   }, '草稿已保存。')
 }
 
-function adopt(candidate: Candidate, origin: CandidateOrigin) {
+async function adopt(candidate: Candidate, origin: CandidateOrigin) {
   if (kindLocked.value && candidate.kind !== detail.value?.kind) {
     error.value = '该随访已关联有效的复诊预约，不能采用其他类型的候选。'
     return
   }
-  agentOrigin.value = origin
   const previous = draft.value
+  if ((previous.title || previous.instructions || previous.segmentIds.length || previous.manualReference ||
+      previous.dueAt || previous.revisitDepartmentId || previous.revisitFrom || previous.revisitTo) &&
+      !window.confirm('当前草稿已有内容，填入候选将替换安排和出处。继续吗？')) return
+  error.value = ''
+  agentOrigin.value = origin
   const isRevisit = candidate.kind === 'REVISIT'
   draft.value = { reviewerId: previous.reviewerId, kind: candidate.kind, title: candidate.title,
     instructions: candidate.instructions,
@@ -357,6 +362,8 @@ function adopt(candidate: Candidate, origin: CandidateOrigin) {
     revisitFrom: isRevisit ? candidate.dueDate ?? '' : '', revisitTo: isRevisit ? candidate.dueDate ?? '' : '',
     revisitDepartmentId: 0,
     segmentIds: [...new Set(candidate.references.map((item) => item.segmentId))], manualReference: '' }
+  await nextTick()
+  draftForm.value?.focusForm()
 }
 
 function apply(name: string) {
@@ -424,6 +431,12 @@ async function confirmReschedule(id: number, originalId: number) {
 onMounted(async () => {
   try { await refresh(true) } catch (failure) { error.value = (failure as Error).message }
 })
+watch(sourceVersion, (current, previous) => {
+  if (current !== previous && agentOrigin.value) {
+    clearDraft()
+    notice.value = '资料版本已变化，已清空旧候选草稿，请重新核对当前资料。'
+  }
+})
 watch(() => props.refreshVersion, () => {
   if (detail.value) void showTask(detail.value.id)
 })
@@ -485,7 +498,7 @@ async function openTask(id: number) {
       </details>
       <div class="row-actions">
         <label class="episode-selection">诊疗记录
-          <select :value="episodeId" @change="selectEpisode(Number(($event.target as HTMLSelectElement).value))">
+          <select :value="episodeId" :disabled="busy" @change="selectEpisode(Number(($event.target as HTMLSelectElement).value))">
             <option :value="0">请选择诊疗记录</option>
             <option v-for="item in episodeChoices" :key="item.id" :value="item.id">{{ item.patient }} · {{ item.reference }}</option>
           </select>
@@ -494,6 +507,12 @@ async function openTask(id: number) {
           @click="loadEpisodes(episodeCursor)">载入更多诊疗记录</button>
       </div>
       <template v-if="episodeId || crossDepartmentEditing">
+        <div v-if="selectedEpisode" class="record-context">
+          <strong>{{ selectedEpisode.patient }}</strong>
+          <span>{{ selectedEpisode.careDate }}</span>
+          <span>{{ currentDocuments.length }} 份资料 · 资料版本 {{ sourceVersion }}</span>
+          <span class="ref-label">{{ selectedEpisode.reference }}</span>
+        </div>
         <template v-if="!crossDepartmentEditing">
         <details>
           <summary>导入和更正资料</summary>
@@ -508,11 +527,14 @@ async function openTask(id: number) {
           <ul class="record-list"><li v-for="item in documents" :key="item.versionId" class="record"><span>{{ item.title }} · 版本 {{ item.versionNumber }}</span><a v-if="directory.pdfEnabled || !item.filename.toLowerCase().endsWith('.pdf')"
             :href="`/api/v1/episodes/${episodeId}/versions/${item.versionId}/download`">下载附件</a></li></ul>
         </details>
-        <div id="episode-work"><AgentSuggestions ref="agentSuggestions" :episode-id="episodeId" :source-version="sourceVersion" @use="adopt" /></div>
         </template>
-        <FollowupDraftForm v-model="draft" :editing="editing" :department-id="selectedEpisode?.departmentId"
-          :cross-department="crossDepartmentEditing" :kind-locked="kindLocked" :busy="busy"
-          :reviewers="directory.reviewers" :departments="departments" :sources="sources" @save="saveDraft" />
+        <div id="episode-work" :class="{ 'agent-workbench': !crossDepartmentEditing }">
+          <AgentSuggestions v-if="!crossDepartmentEditing" ref="agentSuggestions" :episode-id="episodeId"
+            :source-version="sourceVersion" :active-origin="agentOrigin" @use="adopt" />
+          <FollowupDraftForm ref="draftForm" v-model="draft" :editing="editing" :department-id="selectedEpisode?.departmentId"
+            :cross-department="crossDepartmentEditing" :kind-locked="kindLocked" :busy="busy" :origin="agentOrigin"
+            :reviewers="directory.reviewers" :departments="departments" :sources="sources" @save="saveDraft" @detach="agentOrigin = undefined" />
+        </div>
       </template>
     </div>
     <FollowupHandoffs v-if="followup" :actor-id="actor.id" :handoff-id="handoffId"
@@ -521,23 +543,29 @@ async function openTask(id: number) {
     <p v-if="taskId && !detail && error" role="alert" class="error">{{ error }}</p>
     <article v-if="detail" id="followup-target" tabindex="-1" class="panel followup-detail">
       <RouterLink v-if="taskId" :to="{ path: '/workspace' }">返回工作区</RouterLink>
+      <div v-if="!patient" class="review-context">
+        <strong>{{ detail.patient }}</strong>
+        <span>随访 #{{ detail.id }} · 版本 {{ detail.version }}</span>
+        <span>{{ detail.reference }}</span>
+      </div>
       <h3>{{ detail.title }}</h3>
-      <p>{{ followupStates[detail.status] }}<template v-if="!patient || detail.status !== 'CLOSED'"> · 完成期限 {{ shanghaiTime(detail.dueAt) }}</template></p>
+      <p><strong class="task-state">{{ followupStates[detail.status] }}</strong><template v-if="!patient || detail.status !== 'CLOSED'"> · 完成期限 {{ shanghaiTime(detail.dueAt) }}</template></p>
       <p v-if="detail.needsReview">资料已更正，等待医护确认。</p>
       <p v-if="detail.revisitFrom && (!patient || (!detail.needsReview && detail.status !== 'CLOSED'))">
         复诊安排 · {{ detail.revisitDepartment }} · {{ detail.revisitFrom }}<template v-if="detail.revisitFrom !== detail.revisitTo"> 至 {{ detail.revisitTo }}</template>
       </p>
       <AgentSuggestions v-if="canReview" :episode-id="detail.episodeId"
         :source-version="episodes.find((item) => item.id === detail?.episodeId)?.sourceVersion ?? 0" review-only />
+      <AgentAdoptionReview v-if="!patient && detail.agentOrigin" :origin="detail.agentOrigin" :task="detail" />
       <RevisionReview v-if="detail.previous" :current="detail" :previous="detail.previous" :visits="visits" />
-      <template v-else>
+      <template v-else-if="!detail.agentOrigin">
         <p v-if="detail.instructions" class="preserve-lines">{{ detail.instructions }}</p>
         <p v-if="detail.manualReference">手工依据 · {{ detail.manualReference }}</p>
         <SourceCitations :episode-id="detail.episodeId" :sources="detail.sources" :excerpt-only="crossDepartmentOwner" />
       </template>
       <ul v-if="detail.reviews.length" class="source-list"><li v-for="item in detail.reviews" :key="item.id">{{ item.decision === 'APPROVED' ? '审核通过' : '退回修改' }}{{ item.reason ? ` · ${item.reason}` : '' }}</li></ul>
       <ul v-if="detail.feedback.length" class="source-list"><li v-for="item in detail.feedback" :key="item.id">{{ feedbackKinds[item.kind] }} · {{ item.actor }} · {{ shanghaiTime(item.createdAt) }} · {{ item.detail }}<span v-if="item.sourceEncounterId"> · 接诊 #{{ item.sourceEncounterId }}</span></li></ul>
-      <section v-if="detail.kind === 'REVISIT' || visits.length" class="panel" aria-label="复诊预约记录">
+      <section v-if="visits.length || (detail.kind === 'REVISIT' && !drafting)" class="panel" aria-label="复诊预约记录">
         <div v-if="selectedReply" :id="'followup-request-' + selectedReply.id" tabindex="-1" class="revisit-reply">
           <h4>复诊协助回复</h4>
           <p v-if="selectedReply.outcome">{{ requestOutcomes[selectedReply.outcome] }}</p>
@@ -584,9 +612,10 @@ async function openTask(id: number) {
         <RouterLink v-if="patient && changeVisit" class="action-link"
           :to="{ path: '/workspace', query: { appointment: changeVisit.appointmentId } }">查看或取消原预约</RouterLink>
       </section>
-      <FollowupRequests :key="detail.id" :task="detail" :patient="patient" :active="active"
+      <FollowupRequests v-if="!drafting || detail.requests.length || detail.resultUpdates.length" :key="detail.id" :task="detail" :patient="patient" :active="active"
         :can-manage="canManage" :can-ask="canAsk" :demo="actor.demo" :appointment-id="changeVisit?.appointmentId" :shown-request-id="selectedReply?.status === 'RESOLVED' ? selectedReply.id : undefined" @changed="requestChanged" />
-      <div class="row-actions">
+
+      <div class="row-actions" :class="{ 'review-actions': canReview && ['IN_REVIEW', 'APPROVED'].includes(detail.status) }">
         <button v-if="canEdit" type="button" class="secondary" @click="edit(detail)">编辑草稿</button>
         <button v-if="canEdit && detail.status === 'DRAFT'" type="button" :disabled="busy" @click="apply('SUBMIT')">提交审核</button>
         <button v-if="canReview && detail.status === 'IN_REVIEW'" type="button" :disabled="busy" @click="apply('APPROVE')">审核通过</button>
@@ -623,8 +652,26 @@ async function openTask(id: number) {
 </template>
 
 <style scoped>
+.followup-forms { container-type: inline-size; }
+.record-context, .review-context {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem 1rem;
+  color: var(--muted); font-size: .9rem; font-variant-numeric: tabular-nums;
+}
+.record-context { margin-top: .85rem; background: #eef5f1; padding: .7rem .9rem; border-radius: .4rem; }
+.review-context { margin: 0 0 .75rem; }
+.record-context strong, .review-context strong { font-size: 1rem; color: var(--forest); }
+.ref-label { overflow-wrap: anywhere; margin-left: auto; }
+#episode-work { margin-block: 1rem 2rem; }
+.agent-workbench { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
+@container (min-width: 51rem) {
+  .agent-workbench { grid-template-columns: minmax(0, 43fr) minmax(0, 57fr); }
+}
+@container (max-width: 35rem) {
+  .ref-label { flex-basis: 100%; }
+}
+.followup-detail { --line: #d2e0d9; background: #f4f8f6; border: 1px solid var(--line); border-radius: .75rem; }
+.task-state { color: var(--accent); }
+.review-actions { justify-content: flex-end; padding-top: 1rem; border-top: 1px solid var(--line); }
 .episode-selection, .episode-selection select { max-width: 100%; }
 .episode-selection select { width: min(30rem, 100%); }
-#episode-work :deep(.panel) { padding: .75rem 0; border-top: 1px solid var(--field); }
-#episode-work :deep(h3) { margin: 0; }
 </style>

@@ -1,3 +1,5 @@
+import type { Candidate, CandidateOrigin } from './AgentSuggestions.vue'
+
 export interface CareEpisode { id: number; patient: string; patientId: number; reference: string; kind: string; careDate: string; sourceVersion: number; departmentId: number }
 export interface Choice { id: number; name: string }
 export interface Directory {
@@ -10,6 +12,7 @@ export interface SourceContext {
 }
 export interface DocumentVersion { id: number; title: string; versionId: number; versionNumber: number; filename: string; createdAt: string }
 export interface Followup {
+  agentOrigin: (CandidateOrigin & { model: string; decision: 'USED' | 'EDITED'; candidate: Candidate }) | null
   id: number; episodeId: number; reference: string; patient: string; ownerId: number; ownerName: string; reviewerId: number; departmentId: number; status: string;
   ownerDepartmentId: number;
   version: number; needsReview: boolean; kind: string; title: string; instructions: string | null; dueAt: string;
