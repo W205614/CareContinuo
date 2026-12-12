@@ -2,9 +2,12 @@
 
 ## 当前状态
 
-`v0.1.7` 于 2026-12-11 发布。Web 使用 Nginx 1.30.9，API 使用 Tomcat 11.0.30，数据库为 PostgreSQL 17.12 和 Flyway V19。项目面向单院多科室及合成数据，覆盖门诊预约与接诊、出院资料、随访及跨科室交接、医护审核、站内通知、Agent 草稿和复诊回流。 [需求文档](CareContinuo-需求文档.md) · [v0.1.7 验收](docs/首版验收记录.md#v017-安全补丁与验收)
+`v0.1.8` 于 2026-12-12 发布。Web 使用 Nginx 1.30.9，API 使用 Tomcat 11.0.30，数据库为 PostgreSQL 17.12 和 Flyway V19。项目面向单院多科室及合成数据，覆盖门诊预约与接诊、出院资料、随访及跨科室交接、医护审核、站内通知、Agent 草稿和复诊回流。 [需求文档](CareContinuo-需求文档.md) · [v0.1.8 验收](docs/首版验收记录.md#v018-工作台与随访验收)
 
-发布 Tag 对应 `41600f88043a0baa42a29729f121fa096f15c9ff`，其后在 `main` 维护安装说明和验收记录。首次安装检出该 Tag，从 Release 获取 `compose.release.yaml`，与该 Tag 的 `compose.yaml` 配套使用。按 README 以 `carecontinuo-image` 启动，默认访问 `http://127.0.0.1:18080`。可用 `docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml ps` 核对新安装的四个服务，用 `curl -fsS http://127.0.0.1:18080/api/v1/status` 检查数据库就绪。 [v0.1.7 Release](https://github.com/W205614/CareContinuo/releases/tag/v0.1.7) · [快速开始](README.md#快速开始)
+发布 Tag 对应 `4471e0e4cd35ac77b2d8505c685c1c9d5ec84331`，其后在 `main` 维护安装说明和验收记录。首次安装检出该 Tag，从 Release 获取 `compose.release.yaml`，与该 Tag 的 `compose.yaml` 配套使用。按 README 以 `carecontinuo-image` 启动，默认访问 `http://127.0.0.1:18080`。可用 `docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml ps` 核对新安装的四个服务，用 `curl -fsS http://127.0.0.1:18080/api/v1/status` 检查数据库就绪。 [v0.1.8 Release](https://github.com/W205614/CareContinuo/releases/tag/v0.1.8) · [快速开始](README.md#快速开始)
+
+- 复诊关联有效预约或已接诊时保留复诊类型。转派在同一事务中关闭旧的待接邀请。改约候补在订阅、轮询与投递时复核原预约截止时间，停诊例外。医生接诊列表优先展示已签到和接诊中的患者，诊疗记录、随访与交接分别翻页。
+- Java 的 `scheduling` 定义复诊计划接口，由 `followup` 实现。随访列表在 `FollowupQueries` 一次关联版本，模型通信由 `AgentClient` 负责。评测含 33 条合成样本。 [技术方案](docs/技术方案与开发计划.md) · [多资料回归](docs/Agent评测与成本.md#v018-多资料回归)
 
 ### v0.1.6 历史发布与验收
 
@@ -15,11 +18,11 @@
 
 各版本验收证据见[历史验收记录](docs/首版验收记录.md)。待办授权、Agent 到期保护、资料更正与通知、复诊日期和科室及 E2E 环境隔离的历史验证见[架构改进回归 CI](https://github.com/W205614/CareContinuo/actions/runs/44885455107)。
 
-### v0.1.7 收尾与本机交接
+### v0.1.8 收尾与本机交接
 
-- 2026-12-11 复核最新 Release、五个发布附件的 SHA-256 及四张 GHCR 镜像摘要。正式候选的回归、完整扫描和 OCI 发布均已通过，扫描记录中的各严重级别漏洞及密钥发现均为 0。 [发布验收](docs/首版验收记录.md#v017-安全补丁与验收) · [镜像清单](https://github.com/W205614/CareContinuo/releases/download/v0.1.7/images.json)
-- 本机日常项目 `carecontinuo` 使用四张 `v0.1.7` 发布镜像，沿用 `carecontinuo_pgdata` 和 Flyway V19。切换验收通过后四个容器已停止，复核时端口 `18080` 未监听。维护本机可从仓库根目录运行 `.local/maintenance/carecontinuo-agent-eval-v19.ps1`，该脚本使用 `.local/maintenance/compose.v0.1.7.yaml`。
-- 本机扫描、备份恢复、空库首装及日常切换回执位于 `.local/release-v017/`。升级前的 V19 备份保存在 `%LOCALAPPDATA%/CareContinuo/backups/v0.1.7/`，复核的 SHA-256 与已通过恢复验收的记录一致。 [备份与恢复步骤](README.md#日常容器备份与恢复)
+- 2026-12-12 复核最新 Release、五个发布附件的 SHA-256 及四张 GHCR 镜像摘要。正式候选的回归、完整扫描和 OCI 发布均已通过，扫描记录中的各严重级别漏洞及密钥发现均为 0。 [发布验收](docs/首版验收记录.md#v018-工作台与随访验收) · [镜像清单](https://github.com/W205614/CareContinuo/releases/download/v0.1.8/images.json)
+- 本机日常项目 `carecontinuo` 使用四张 `v0.1.8` 发布镜像，沿用 `carecontinuo_pgdata` 和 Flyway V19。切换验收通过后四个容器已停止，复核时端口 `18080` 未监听。维护本机可从仓库根目录运行 `.local/maintenance/carecontinuo-agent-eval-v19.ps1`，该脚本使用 `.local/maintenance/compose.v0.1.8.yaml`。
+- 本机扫描、备份恢复、空库首装及日常切换回执位于 `.local/release-v018/`。升级前的 V19 备份保存在 `%LOCALAPPDATA%/CareContinuo/backups/v0.1.8/`，复核的 SHA-256 与已通过恢复验收的记录一致。 [备份与恢复步骤](README.md#日常容器备份与恢复)
 
 ## 模块边界
 
@@ -50,6 +53,6 @@
 
 ## 日常维护
 
-以 `v0.1.7` 作为本机单院多科室、合成数据的日常维护基线。日常维护以可复现的故障、适用于当前制品的安全公告、关键依赖停止支持或明确的新需求为触发条件。日常问题反馈请附版本、角色和可用合成数据复现的步骤。 [反馈入口](https://github.com/W205614/CareContinuo/issues)
+以 `v0.1.8` 作为本机单院多科室、合成数据的日常维护基线。日常维护以可复现的故障、适用于当前制品的安全公告、关键依赖停止支持或明确的新需求为触发条件。日常问题反馈请附版本、角色和可用合成数据复现的步骤。 [反馈入口](https://github.com/W205614/CareContinuo/issues)
 
 改动 Agent 提示词、提取校验或默认模型时，先运行离线测试和标注检查，再按影响范围用合成数据完成模型对照。改动数据库版本或切换发布镜像前，按现有流程备份并在独立数据库恢复验证。 [Agent 评测](docs/Agent评测与成本.md) · [备份与恢复](README.md#日常容器备份与恢复)
