@@ -2,8 +2,6 @@ package app.carecontinuo.agent;
 
 import app.carecontinuo.care.Episodes;
 import app.carecontinuo.common.Problems;
-import app.carecontinuo.followup.Followups.Draft;
-import app.carecontinuo.followup.Followups.Kind;
 import app.carecontinuo.identity.Accounts;
 import app.carecontinuo.identity.Accounts.Actor;
 import jakarta.validation.constraints.Max;
@@ -11,7 +9,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.time.LocalDate;
-import java.time.ZoneId;
+import java.util.List;
 import java.util.HashSet;
 import java.util.Set;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -23,6 +21,9 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class AgentCandidateFeedback {
     public record Origin(@Positive long jobId, @NotNull @PositiveOrZero @Max(11) Integer candidateIndex) { }
+
+    public record SavedCandidate(String kind, String title, String instructions, List<Long> segmentIds,
+                                 LocalDate from, LocalDate to) { }
 
     private final JdbcClient jdbc;
     private final Episodes episodes;
@@ -48,7 +49,7 @@ public class AgentCandidateFeedback {
                 """).params(origin.jobId(), origin.candidateIndex(), actor.id()).update();
     }
 
-    public void recordSaved(Actor actor, Episodes.Episode episode, Origin origin, Draft draft, long revisionId) {
+    public void recordSaved(Actor actor, Episodes.Episode episode, Origin origin, SavedCandidate draft, long revisionId) {
         var suggestion = candidate(actor, episode, origin);
         String decision = unchanged(suggestion, draft) ? "USED" : "EDITED";
         jdbc.sql("""
@@ -74,19 +75,16 @@ public class AgentCandidateFeedback {
         return result;
     }
 
-    private static boolean unchanged(JsonNode candidate, Draft draft) {
+    private static boolean unchanged(JsonNode candidate, SavedCandidate draft) {
         Set<Long> cited = new HashSet<>();
         candidate.path("references").forEach(ref -> cited.add(ref.path("segmentId").asLong()));
-        if (!candidate.path("kind").asString().equals(draft.kind().name())
+        if (!candidate.path("kind").asString().equals(draft.kind())
                 || !candidate.path("title").asString().strip().equals(draft.title().strip())
                 || !candidate.path("instructions").asString().strip().equals(draft.instructions().strip())
                 || !cited.equals(new HashSet<>(draft.segmentIds()))) return false;
         if (candidate.path("dueDate").isNull()) return true;
         var date = LocalDate.parse(candidate.path("dueDate").asString());
-        if (draft.kind() == Kind.REVISIT) {
-            return date.equals(draft.revisitFrom()) && date.equals(draft.revisitTo());
-        }
-        return date.equals(draft.dueAt().atZoneSameInstant(ZoneId.of("Asia/Shanghai")).toLocalDate());
+        return date.equals(draft.from()) && date.equals(draft.to());
     }
 
     private record CandidateJob(int sourceVersion, String status, String outcome) { }

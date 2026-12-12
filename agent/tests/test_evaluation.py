@@ -14,7 +14,7 @@ def candidate(quote, date):
 
 def test_evaluation_counts_wrong_dates_and_duplicate_candidates():
     cases = load_cases()
-    assert len(cases) == 32 and sum(case["split"] == "holdout" for case in cases) == 8
+    assert len(cases) == 33 and sum(case["split"] == "holdout" for case in cases) == 8
     positive = next(case for case in cases if case["id"] == "r01")
     gold = candidate(positive["fragments"][0], "2099-12-05")
     assert score(positive, {"result": {"candidates": [gold], "conflicts": []}})["passed"]
@@ -59,3 +59,10 @@ def test_complete_evaluation_requires_selected_current_model_to_pass(tmp_path, a
     report = (tmp_path / "report.md").read_text(encoding="utf-8")
     acceptance = "历史对照" if accepted else "未通过"
     assert f"| {arm} | {acceptance} |" in report
+
+
+def test_missing_a_distinct_plan_in_another_fragment_fails_the_case():
+    case = next(c for c in load_cases() if c["id"] == "r25")
+    partial = {"candidates": [candidate(case["fragments"][0], "2099-12-05")], "conflicts": []}
+    scored = score(case, {"result": partial})
+    assert scored["criticalFailed"] and scored["correct"] == 1 and scored["expected"] == 2

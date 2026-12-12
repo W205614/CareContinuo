@@ -78,6 +78,46 @@ test('AC-03 rescheduling rolls back and patient/doctor can check in and complete
   expect(runSql(`select count(*) from appointment_action where appointment_id = ${missed} and reason is not null;`)).toBe('1')
 })
 
+test('AC-03 doctor sees checked-in patients before 101 future visits and can page through a shared slot', async ({ page }) => {
+  const [operations, patient, doctor] = await Promise.all(['operations', 'patient-a', 'doctor'].map(signedIn))
+  const slot = await createSlot(operations, 60 * 24 * 180, 101)
+  const prefix = '接诊分页-' + randomUUID().slice(0, 8)
+  runSql(`
+    with people as (
+      insert into patient(reference, display_name)
+        select '${prefix}-' || number, '${prefix}-' || number from generate_series(1, 101) number returning id
+    )
+    insert into appointment(patient_id, slot_id, status) select id, ${slot}, 'BOOKED' from people;
+    update schedule_slot set remaining = 0 where id = ${slot};
+  `)
+  const checkIn = seedBookedAppointment(4)
+  expect((await post(patient, `/appointments/${checkIn}/check-in`)).status()).toBe(204)
+  const path = '/appointments/consultations'
+  expect((await get(operations, path)).status()).toBe(404)
+  expect((await get(patient, path)).status()).toBe(404)
+  expect((await get(doctor, path + '?afterId=1')).status()).toBe(400)
+  await loginInBrowser(page, 'doctor')
+  const queue = page.getByRole('region', { name: '接诊列表' })
+  const current = queue.locator(`[data-appointment-id="${checkIn}"]`)
+  await expect(current.getByRole('button', { name: '开始接诊' })).toBeVisible()
+  await current.getByRole('button', { name: '开始接诊' }).click()
+  await expect(current.getByRole('button', { name: '录入接诊结果' })).toBeVisible()
+  const appointments = queue.locator('[data-appointment-id]')
+  const more = queue.getByRole('button', { name: '载入更多接诊记录' })
+  await queue.getByLabel('接诊状态').selectOption('BOOKED')
+  await expect(current).toHaveCount(0)
+  await expect(appointments).toHaveCount(50)
+  while (await more.isVisible()) {
+    const count = await appointments.count()
+    await more.click()
+    await expect(appointments.nth(count)).toBeAttached()
+  }
+  const seen = await appointments.filter({ hasText: prefix }).evaluateAll(rows =>
+    rows.map(row => Number(row.getAttribute('data-appointment-id'))))
+  expect(seen).toHaveLength(101)
+  expect(new Set(seen).size).toBe(101)
+})
+
 test('AC-04 stopping an active schedule includes previously confirmed reservations', async ({ page }) => {
   const [ops, patient, peer] = await Promise.all(['operations', 'patient-a', 'patient-b'].map(signedIn))
   const slot = await createSlot(ops, 130, 2)

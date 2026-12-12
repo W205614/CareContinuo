@@ -56,9 +56,22 @@ public class Episodes {
     }
 
     public List<Episode> list(Actor actor) {
+        return visibleEpisodes(actor, null, 100);
+    }
+
+    Page page(Actor actor, Long afterId) {
+        var rows = visibleEpisodes(actor, afterId, 51);
+        return new Page(rows.stream().limit(50).toList(), rows.size() > 50 ? rows.get(49).id() : null);
+    }
+
+    record Page(List<Episode> episodes, Long nextCursor) { }
+
+    private List<Episode> visibleEpisodes(Actor actor, Long afterId, int limit) {
         requireClinical(actor);
-        return entitled(INFO + " where " + CAN_SEE + " order by e.id desc limit 100", actor)
-                .query(Episode.class).list();
+        return entitled(INFO + " where " + CAN_SEE + """
+                and (cast(:cursor as bigint) is null or e.id < :cursor)
+                order by e.id desc limit :limit
+                """, actor).param("cursor", afterId).param("limit", limit).query(Episode.class).list();
     }
 
     public Episode authorized(Actor actor, long id) {

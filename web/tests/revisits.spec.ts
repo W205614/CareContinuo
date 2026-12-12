@@ -148,7 +148,7 @@ test('completed outpatient visit hands off its own return plan', async () => {
   expect((await post(patient, `/appointments/${id}/return-plan`, { ownerId: staffId })).status()).toBe(404)
 })
 
-test('revisit windows apply to booking and rescheduling, including after source correction', async ({ page }) => {
+test('revisit windows apply to booking and rescheduling, including after source correction', async ({ page, browser }) => {
   const [owner, doctor, patient, ops] = await Promise.all(['followup', 'doctor', 'patient-a', 'operations'].map(signedIn))
   const directory = await (await get(owner, '/care-directory')).json()
   const schedule = await (await get(ops, '/schedule')).json()
@@ -210,6 +210,16 @@ test('revisit windows apply to booking and rescheduling, including after source 
 
   expect((await post(owner, '/episodes/' + episodeId + '/documents', { title: '复诊更正', text: '复诊改为 2098-04-07。' })).status()).toBe(201)
   expect((await move(after)).status()).toBe(409)
+  const staff = await browser.newPage()
+  await loginInBrowser(staff, 'followup')
+  await staff.goto('/workspace?followup=' + id)
+  await staff.getByRole('button', { name: '编辑草稿' }).click()
+  await expect(staff.getByRole('combobox', { name: '随访类型', exact: true })).toBeDisabled()
+  await staff.close()
+  const resultDraft = { ...draft, kind: 'PENDING_RESULT', revisitFrom: null, revisitTo: null, revisitDepartmentId: null }
+  const changeKind = (version: number) => post(owner, '/followups/' + id + '/draft', { version, draft: resultDraft })
+  expect((await changeKind(1)).status()).toBe(409)
+  expect(remaining(within)).toBe(1)
   expect((await post(owner, '/followups/' + id + '/draft', { version: 1, draft: {
     ...draft, revisitFrom: '2098-04-07', revisitTo: '2098-04-07',
   } })).status()).toBe(204)
@@ -230,4 +240,12 @@ test('revisit windows apply to booking and rescheduling, including after source 
     expect.objectContaining({ appointmentId: replacement, status: 'BOOKED', needsReschedule: false }),
     expect.objectContaining({ appointmentId: appointment, status: 'RESCHEDULED' }),
   ])
+  expect((await post(owner, '/episodes/' + episodeId + '/documents', { title: '随访内容更正', text: '仅跟进检查结果。' })).status()).toBe(201)
+  expect((await post(patient, '/appointments/' + replacement + '/cancel', {}, randomUUID())).status()).toBe(200)
+  expect((await changeKind(2)).status()).toBe(204)
+  await publish(3)
+  await page.goto('/workspace?followup=' + id)
+  await expect(page.locator(`[data-revisit-appointment="${replacement}"]`)).toContainText('已取消')
+  await expect(page.getByRole('button', { name: '预约复诊' })).toHaveCount(0)
+  expect((await (await get(patient, visitsPath)).json())[0]).toMatchObject({ appointmentId: replacement, status: 'CANCELLED' })
 })

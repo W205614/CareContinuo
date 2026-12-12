@@ -8,9 +8,10 @@ import { fromShanghaiInput, shanghaiTime } from './time'
 import AgentSuggestions, { type Candidate, type CandidateOrigin } from './AgentSuggestions.vue'
 import FollowupRequests from './FollowupRequests.vue'
 import FollowupHandoffs from './FollowupHandoffs.vue'
+import FollowupTaskList from './FollowupTaskList.vue'
 import RevisionReview from './RevisionReview.vue'
 import SourceCitations from './SourceCitations.vue'
-import DepartmentTemplates from './DepartmentTemplates.vue'
+import FollowupDraftForm, { type FollowupDraft } from './FollowupDraftForm.vue'
 
 const props = defineProps<{ actor: Actor; refreshVersion: number; taskId?: number; requestId?: number; episodeTarget?: number; revisitAppointmentId?: number; progressTarget?: boolean; handoffId?: number }>()
 const emit = defineEmits<{ booked: []; changed: [] }>()
@@ -18,10 +19,10 @@ const patient = props.actor.roles.includes('PATIENT')
 const followup = props.actor.roles.includes('FOLLOWUP')
 const reviewer = props.actor.roles.includes('REVIEWER')
 const episodes = ref<CareEpisode[]>([])
-const tasks = ref<Followup[]>([])
-const historyClosed = ref('')
-const historyKind = ref('')
-const historyCursor = ref<number | null>(null)
+const episodeCursor = ref<number | null>(null)
+const loadingEpisodes = ref(false)
+const linkedEpisode = ref<CareEpisode>()
+let episodeLoad = 0
 const directory = ref<Directory>({ reviewers: [], owners: [], departments: [], syntheticDischarges: false, pdfEnabled: false })
 const departments = ref<Schedule['departments']>([])
 const episodeId = ref(0)
@@ -31,7 +32,7 @@ const detail = ref<Followup>()
 const editing = ref<number>()
 const agentOrigin = ref<CandidateOrigin>()
 const agentSuggestions = ref<InstanceType<typeof AgentSuggestions>>()
-const handoffVersion = ref(0)
+const listVersion = ref(0)
 const handoffAssignees = ref<HandoffAssignee[]>()
 const handoffAssignee = ref<number>()
 const error = ref('')
@@ -52,11 +53,8 @@ const slotWatch = ref<RevisitWatch>()
 const filters = ref<RevisitFilters>({})
 let taskLoad = 0
 const revisitSlot = ref(0)
-const draftTemplates = [
-  { title: '复诊安排', kind: 'REVISIT', instructions: '请按已确认的科室和日期范围预约复诊。' },
-  { title: '跟进待出检查结果', kind: 'PENDING_RESULT', instructions: '医护确认进展后会在本随访更新。' },
-]
-const draft = ref({ reviewerId: 0, kind: 'REVISIT', title: '', instructions: '', dueAt: '', revisitFrom: '', revisitTo: '', revisitDepartmentId: 0, segmentIds: [] as number[], manualReference: '' })
+const draft = ref<FollowupDraft>({ reviewerId: 0, kind: 'REVISIT', title: '', instructions: '', dueAt: '',
+  revisitFrom: '', revisitTo: '', revisitDepartmentId: 0, segmentIds: [], manualReference: '' })
 const action = ref({ name: '', note: '', newOwnerId: 0, closureReason: 'UNREACHABLE', encounterId: 0 })
 const currentDocuments = computed(() => documents.value.filter((row, index, rows) => rows.findIndex((item) => item.id === row.id) === index))
 const active = computed(() => !!detail.value && ['DISPATCHED', 'PATIENT_REPLIED'].includes(detail.value.status))
@@ -68,7 +66,10 @@ const canStartHandoff = computed(() => !!detail.value && followup && canManage.v
 const crossDepartmentOwner = computed(() => !!detail.value && followup && detail.value.ownerId === props.actor.id
   && detail.value.ownerDepartmentId !== detail.value.departmentId)
 const crossDepartmentEditing = computed(() => !!editing.value && crossDepartmentOwner.value)
-const selectedEpisode = computed(() => episodes.value.find((item) => item.id === episodeId.value))
+const selectedEpisode = computed(() => episodes.value.find(item => item.id === episodeId.value)
+  ?? (linkedEpisode.value?.id === episodeId.value ? linkedEpisode.value : undefined))
+const episodeChoices = computed(() => selectedEpisode.value && !episodes.value.includes(selectedEpisode.value)
+  ? [selectedEpisode.value, ...episodes.value] : episodes.value)
 const sourceVersion = computed(() => selectedEpisode.value?.sourceVersion ?? 0)
 const selectedReply = computed(() => patient && props.taskId === detail.value?.id && props.requestId
   ? detail.value?.requests.find(item => item.id === props.requestId && item.category === 'REVISIT_ASSISTANCE' && item.publicReply)
@@ -81,21 +82,19 @@ const changeVisit = computed(() => {
     || (item.status === 'BOOKED' && Date.now() < Date.parse(item.bookingChangesCloseAt)
       && (item.needsReschedule || item.appointmentId === originalId)))
 })
-const allowRevisit = computed(() => patient && active.value && !visits.value.some((item) =>
+const hasVisit = computed(() => visits.value.some((item) =>
   ['BOOKED', 'CHECKED_IN', 'IN_CONSULT', 'COMPLETED', 'STOPPED'].includes(item.status)))
-const revisitPlanning = computed(() => active.value && (allowRevisit.value || !!changeVisit.value))
+const kindLocked = computed(() => !!editing.value && hasVisit.value)
+const revisitPlanning = computed(() => patient && detail.value?.kind === 'REVISIT' && active.value && (!hasVisit.value || !!changeVisit.value))
 const canAsk = computed(() => patient && revisitPlanning.value && (availability.value === 'FULL' || availability.value === 'NOT_RELEASED'))
 
-async function refresh() {
-  if (patient) await loadHistory()
-  else tasks.value = await api<Followup[]>('/followups')
-  if (followup) handoffVersion.value++
+async function refresh(initial = false) {
+  if (!initial) listVersion.value++
   if (!patient) {
-    const [rows, choices, schedule] = await Promise.all([
-      api<CareEpisode[]>('/episodes'), api<Directory>('/care-directory'),
+    const [, choices, schedule] = await Promise.all([
+      loadEpisodes(), api<Directory>('/care-directory'),
       followup ? api<Schedule>('/schedule') : null,
     ])
-    episodes.value = rows
     directory.value = choices
     if (schedule) departments.value = schedule.departments
     draft.value.reviewerId ||= choices.reviewers[0]?.id ?? 0
@@ -103,16 +102,24 @@ async function refresh() {
   }
 }
 
-async function loadHistory(afterId?: number) {
-  const query = new URLSearchParams()
-  if (historyClosed.value) query.set('closed', historyClosed.value)
-  if (historyKind.value) query.set('kind', historyKind.value)
-  if (afterId) query.set('afterId', String(afterId))
+async function loadEpisodes(afterId?: number) {
+  const load = ++episodeLoad
+  loadingEpisodes.value = true
   try {
-    const page = await api<{ tasks: Followup[]; nextCursor: number | null }>('/followups/history?' + query)
-    tasks.value = afterId ? [...tasks.value, ...page.tasks] : page.tasks
-    historyCursor.value = page.nextCursor
-  } catch (failure) { error.value = (failure as Error).message }
+    const page = await api<{ episodes: CareEpisode[]; nextCursor: number | null }>(
+      '/episodes/page' + (afterId ? '?afterId=' + afterId : ''))
+    if (load !== episodeLoad) return
+    episodes.value = afterId ? [...episodes.value, ...page.episodes] : page.episodes
+    episodeCursor.value = page.nextCursor
+    if (episodeId.value && !afterId && !episodes.value.some(item => item.id === episodeId.value)) {
+      const item = await api<CareEpisode>(`/episodes/${episodeId.value}`)
+      if (load === episodeLoad && episodeId.value === item.id) linkedEpisode.value = item
+    }
+  } catch (failure) {
+    if (load === episodeLoad) error.value = (failure as Error).message
+  } finally {
+    if (load === episodeLoad) loadingEpisodes.value = false
+  }
 }
 
 async function run(write: () => Promise<unknown>, message: string) {
@@ -146,10 +153,12 @@ async function chooseEpisode(id: number) {
   episodeId.value = id
   if (!id) return
   try {
-    const [files, snippets] = await Promise.all([
+    const [files, snippets, record] = await Promise.all([
       api<DocumentVersion[]>(`/episodes/${id}/documents`), api<Source[]>(`/episodes/${id}/segments`),
+      selectedEpisode.value ?? api<CareEpisode>(`/episodes/${id}`),
     ])
     if (episodeId.value !== id) return
+    linkedEpisode.value = record
     documents.value = files
     sources.value = snippets
   } catch (failure) {
@@ -229,12 +238,13 @@ async function showTask(id: number) {
   slots.value = []
   nextSlot.value = null
   try {
-    const current = await api<Followup>(`/followups/${id}`)
-    const related = current.kind === 'REVISIT' ? await api<Revisit[]>(`/followups/${id}/appointments`) : []
+    const [current, related] = await Promise.all([
+      api<Followup>(`/followups/${id}`), api<Revisit[]>(`/followups/${id}/appointments`),
+    ])
     if (load !== taskLoad) return false
     detail.value = current
     visits.value = related
-    if (patient && current.kind === 'REVISIT' && revisitPlanning.value) {
+    if (revisitPlanning.value) {
       const [, state] = await Promise.all([loadRevisitSlots(), api<RevisitWatch>(`/followups/${id}/revisit-watch`)])
       if (load === taskLoad) slotWatch.value = state
     }
@@ -247,12 +257,6 @@ async function showTask(id: number) {
     }
     return false
   }
-}
-
-function applyDraftTemplate(template: typeof draftTemplates[number]) {
-  draft.value.kind = template.kind
-  draft.value.title = template.title
-  draft.value.instructions = template.instructions
 }
 
 async function edit(item: Followup) {
@@ -340,6 +344,10 @@ function saveDraft() {
 }
 
 function adopt(candidate: Candidate, origin: CandidateOrigin) {
+  if (kindLocked.value && candidate.kind !== detail.value?.kind) {
+    error.value = '该随访已关联有效的复诊预约，不能采用其他类型的候选。'
+    return
+  }
   agentOrigin.value = origin
   const previous = draft.value
   const isRevisit = candidate.kind === 'REVISIT'
@@ -359,7 +367,10 @@ function apply(name: string) {
       newOwnerId: action.value.newOwnerId || null, closureReason: name === 'CLOSE' ? action.value.closureReason : null,
       encounterId: name === 'VERIFY' ? action.value.encounterId || null : null })
     action.value.note = ''
-    if (name === 'TRANSFER') detail.value = undefined
+    if (name === 'TRANSFER') {
+      if (episodeId.value === item.episodeId) await selectEpisode(0)
+      detail.value = undefined
+    }
     else await showTask(item.id)
   }, '随访已更新。')
 }
@@ -411,7 +422,7 @@ async function confirmReschedule(id: number, originalId: number) {
 }
 
 onMounted(async () => {
-  try { await refresh() } catch (failure) { error.value = (failure as Error).message }
+  try { await refresh(true) } catch (failure) { error.value = (failure as Error).message }
 })
 watch(() => props.refreshVersion, () => {
   if (detail.value) void showTask(detail.value.id)
@@ -444,6 +455,14 @@ async function requestChanged() {
   try { await refresh() } catch (failure) { error.value = (failure as Error).message }
   emit('changed')
 }
+
+async function openTask(id: number) {
+  if (!await showTask(id)) return
+  await nextTick()
+  const panel = document.getElementById('followup-target')
+  panel?.focus({ preventScroll: true })
+  panel?.scrollIntoView({ block: 'start' })
+}
 </script>
 
 <template>
@@ -464,7 +483,16 @@ async function requestChanged() {
           <button :disabled="busy">登记出院记录</button>
         </form>
       </details>
-      <label class="episode-selection">诊疗记录<select :value="episodeId" @change="selectEpisode(Number(($event.target as HTMLSelectElement).value))"><option :value="0">请选择诊疗记录</option><option v-for="item in episodes" :key="item.id" :value="item.id">{{ item.patient }} · {{ item.reference }}</option></select></label>
+      <div class="row-actions">
+        <label class="episode-selection">诊疗记录
+          <select :value="episodeId" @change="selectEpisode(Number(($event.target as HTMLSelectElement).value))">
+            <option :value="0">请选择诊疗记录</option>
+            <option v-for="item in episodeChoices" :key="item.id" :value="item.id">{{ item.patient }} · {{ item.reference }}</option>
+          </select>
+        </label>
+        <button v-if="episodeCursor" type="button" class="secondary" :disabled="loadingEpisodes"
+          @click="loadEpisodes(episodeCursor)">载入更多诊疗记录</button>
+      </div>
       <template v-if="episodeId || crossDepartmentEditing">
         <template v-if="!crossDepartmentEditing">
         <details>
@@ -482,56 +510,14 @@ async function requestChanged() {
         </details>
         <div id="episode-work"><AgentSuggestions ref="agentSuggestions" :episode-id="episodeId" :source-version="sourceVersion" @use="adopt" /></div>
         </template>
-        <form class="panel draft-form" @submit.prevent="saveDraft">
-          <h3>{{ editing ? `更正随访草稿 ${editing}` : '新建随访草稿' }}</h3>
-          <p v-if="crossDepartmentEditing">可以引用本随访已引用资料的最新版本。原科室继续维护诊疗资料并审核草稿。</p>
-          <details v-if="!editing">
-            <summary>使用随访草稿模板</summary>
-            <div class="row-actions">
-              <button v-for="template in draftTemplates" :key="template.kind" type="button" class="secondary"
-                @click="applyDraftTemplate(template)">{{ template.title }}</button>
-            </div>
-          </details>
-          <DepartmentTemplates v-if="selectedEpisode && !editing" :department-id="selectedEpisode.departmentId"
-            :kind="draft.kind" :initial-name="draft.title" :content="draft.instructions" allow-drafts
-            @apply="template => applyDraftTemplate({ title: template.name, kind: template.kind, instructions: template.content })" />
-          <div class="field-grid">
-            <label v-if="!editing">审核医生<select v-model.number="draft.reviewerId" required><option v-for="item in directory.reviewers" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
-            <label>随访类型<select v-model="draft.kind"><option value="REVISIT">复诊</option><option value="PENDING_RESULT">待出检查结果</option></select></label>
-            <label>事项标题<input v-model.trim="draft.title" maxlength="140" required /></label>
-            <template v-if="draft.kind === 'REVISIT'">
-              <label>复诊科室<select v-model.number="draft.revisitDepartmentId" required><option :value="0" disabled>选择科室</option><option v-for="item in departments" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
-              <label>复诊开始日期<input v-model="draft.revisitFrom" type="date" required /></label>
-              <label>复诊结束日期<input v-model="draft.revisitTo" type="date" :min="draft.revisitFrom" required /></label>
-            </template>
-            <label>完成期限（北京时间）<input v-model="draft.dueAt" type="datetime-local" required /></label>
-            <label>安排内容<textarea v-model.trim="draft.instructions" maxlength="4000" required /></label>
-            <label>手工记录依据<textarea v-model.trim="draft.manualReference" maxlength="600" /></label>
-          </div>
-          <details v-if="sources.length"><summary>选择资料出处（已选 {{ draft.segmentIds.length }}）</summary><ul class="source-list"><li v-for="item in sources" :key="item.id"><label><input v-model="draft.segmentIds" :value="item.id" type="checkbox" /> {{ item.title }} · 版本 {{ item.versionNumber }}<span v-if="item.pageNumber"> · 第 {{ item.pageNumber }} 页</span> · 第 {{ item.lineNumber }} 行 · {{ item.excerpt }}</label></li></ul></details>
-          <button :disabled="busy">保存随访草稿</button>
-        </form>
+        <FollowupDraftForm v-model="draft" :editing="editing" :department-id="selectedEpisode?.departmentId"
+          :cross-department="crossDepartmentEditing" :kind-locked="kindLocked" :busy="busy"
+          :reviewers="directory.reviewers" :departments="departments" :sources="sources" @save="saveDraft" />
       </template>
     </div>
     <FollowupHandoffs v-if="followup" :actor-id="actor.id" :handoff-id="handoffId"
-      :refresh-version="handoffVersion" @changed="requestChanged" />
-    <form v-if="patient" class="field-grid" @submit.prevent="loadHistory()">
-      <label>随访历史状态<select v-model="historyClosed">
-        <option value="">全部随访</option><option value="false">待处理</option><option value="true">已结束</option>
-      </select></label>
-      <label>随访历史类型<select v-model="historyKind">
-        <option value="">全部类型</option><option value="REVISIT">复诊</option><option value="PENDING_RESULT">待出检查结果</option>
-      </select></label>
-      <button type="submit">筛选随访历史</button>
-    </form>
-    <p v-if="!tasks.length">暂无随访任务。</p>
-    <ul class="record-list">
-      <li v-for="item in tasks" :key="item.id" class="record" :data-followup-id="item.id">
-        <div><strong>{{ item.title }} · {{ followupStates[item.status] }}</strong><div>{{ patient ? '完成期限' : item.patient }} · {{ shanghaiTime(item.dueAt) }}</div></div>
-        <button type="button" class="secondary" @click="showTask(item.id)">查看随访</button>
-      </li>
-    </ul>
-    <button v-if="patient && historyCursor" class="secondary" type="button" @click="loadHistory(historyCursor)">载入更多随访</button>
+      :refresh-version="listVersion" @changed="requestChanged" />
+    <FollowupTaskList :patient="patient" :refresh-version="listVersion" :selected-id="detail?.id" @select="openTask" />
     <p v-if="taskId && !detail && error" role="alert" class="error">{{ error }}</p>
     <article v-if="detail" id="followup-target" tabindex="-1" class="panel followup-detail">
       <RouterLink v-if="taskId" :to="{ path: '/workspace' }">返回工作区</RouterLink>
@@ -551,7 +537,7 @@ async function requestChanged() {
       </template>
       <ul v-if="detail.reviews.length" class="source-list"><li v-for="item in detail.reviews" :key="item.id">{{ item.decision === 'APPROVED' ? '审核通过' : '退回修改' }}{{ item.reason ? ` · ${item.reason}` : '' }}</li></ul>
       <ul v-if="detail.feedback.length" class="source-list"><li v-for="item in detail.feedback" :key="item.id">{{ feedbackKinds[item.kind] }} · {{ item.actor }} · {{ shanghaiTime(item.createdAt) }} · {{ item.detail }}<span v-if="item.sourceEncounterId"> · 接诊 #{{ item.sourceEncounterId }}</span></li></ul>
-      <section v-if="detail.kind === 'REVISIT'" class="panel" aria-label="复诊预约记录">
+      <section v-if="detail.kind === 'REVISIT' || visits.length" class="panel" aria-label="复诊预约记录">
         <div v-if="selectedReply" :id="'followup-request-' + selectedReply.id" tabindex="-1" class="revisit-reply">
           <h4>复诊协助回复</h4>
           <p v-if="selectedReply.outcome">{{ requestOutcomes[selectedReply.outcome] }}</p>
@@ -635,3 +621,10 @@ async function requestChanged() {
     </article>
   </section>
 </template>
+
+<style scoped>
+.episode-selection, .episode-selection select { max-width: 100%; }
+.episode-selection select { width: min(30rem, 100%); }
+#episode-work :deep(.panel) { padding: .75rem 0; border-top: 1px solid var(--field); }
+#episode-work :deep(h3) { margin: 0; }
+</style>

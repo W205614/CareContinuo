@@ -49,6 +49,16 @@ class EpisodeController {
         return episodes.list(accounts.actor(principal));
     }
 
+    @GetMapping("/episodes/page")
+    Episodes.Page page(Principal principal, @RequestParam(required = false) @Positive Long afterId) {
+        return episodes.page(accounts.actor(principal), afterId);
+    }
+
+    @GetMapping("/episodes/{id}")
+    Episodes.Episode episode(Principal principal, @PathVariable @Positive long id) {
+        return episodes.authorized(accounts.actor(principal), id);
+    }
+
     @PostMapping("/episodes")
     @ResponseStatus(HttpStatus.CREATED)
     Map<String, Long> add(Principal principal, @Valid @RequestBody Discharge input) {

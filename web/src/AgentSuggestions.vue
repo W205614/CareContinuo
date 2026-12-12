@@ -114,6 +114,7 @@ defineExpose({ refresh })
           <button type="submit" :disabled="busy">解除误报</button>
         </form>
       </template>
+      <p v-if="job.status === 'READY'">请逐份核对原文，漏掉的复诊或待查事项可手工补录。</p>
       <ul v-if="job.status === 'READY' && job.outcome" class="record-list">
         <li v-for="(candidate, index) in job.outcome.candidates" :key="index" class="record">
           <div>

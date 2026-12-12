@@ -182,6 +182,30 @@ test('AC-21 returned, expired and superseded handoffs keep responsibility and au
     and object_id in (${returned}, ${timeout}, ${superseded}) and status = 'OPEN'`)).toBe('0')
 })
 
+test('AC-21 a transfer out and back cannot reactivate the original pending invitation', async () => {
+  const [owner, reviewer, recipient] = await Promise.all(['followup', 'doctor', 'followup-b'].map(signedIn))
+  const { episodeId, reviewerId, secondOwner } = await setup(owner, seedHandoffPatient())
+  const id = await publishForHandoff(owner, reviewer, episodeId, reviewerId)
+  const path = `/followups/${id}`
+  const { ownerId } = await (await get(owner, path)).json()
+  const { departmentId } = (await (await get(owner, `${path}/handoff-assignees`)).json())
+    .find((row: { id: number; department: string }) => row.id === secondOwner && row.department === '康复门诊')
+  const input = { departmentId, recipientId: secondOwner, version: 1 }
+  const started = await post(owner, `${path}/handoffs`, input)
+  expect(started.status()).toBe(201)
+  const handoffId = (await started.json()).id
+  const request = `/followups/handoffs/${handoffId}`
+  expect((await action(owner, id, 'TRANSFER', 1, { newOwnerId: secondOwner, note: '科内替班' })).status()).toBe(204)
+  expect((await (await get(recipient, request)).json()).status).toBe('SUPERSEDED')
+  expect((await action(recipient, id, 'TRANSFER', 1, { newOwnerId: ownerId, note: '替班结束' })).status()).toBe(204)
+  expect((await post(recipient, request + '/decision', { action: 'ACCEPT' })).status()).toBe(409)
+  expect((await get(recipient, path)).status()).toBe(404)
+  expect(runSql(`select status from work_item where kind = 'FOLLOWUP_HANDOFF' and object_id = ${handoffId}`)).toBe('DONE')
+  expect(runSql(`select action from audit_log where object_type = 'FOLLOWUP_HANDOFF' and object_id = ${handoffId} order by id`))
+    .toBe('REQUEST\nSUPERSEDED')
+  expect((await post(owner, `${path}/handoffs`, input)).status()).toBe(201)
+})
+
 test('AC-05 and AC-09 document changes invalidate the old approval and link patient corrections', async ({ browser }) => {
   const [owner, reviewer, patient, other, operator] = await Promise.all(['followup', 'doctor', 'patient-a', 'patient-b', 'operations'].map(signedIn))
   const { episodeId, reviewerId } = await setup(owner)

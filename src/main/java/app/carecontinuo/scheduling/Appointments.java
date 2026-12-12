@@ -2,8 +2,6 @@ package app.carecontinuo.scheduling;
 
 import app.carecontinuo.audit.AuditLog;
 import app.carecontinuo.common.Problems;
-import app.carecontinuo.followup.RevisitScheduling;
-import app.carecontinuo.followup.RevisitWindow;
 import app.carecontinuo.identity.Accounts;
 import app.carecontinuo.identity.Accounts.Actor;
 import app.carecontinuo.notification.Notifications;
@@ -36,14 +34,14 @@ public class Appointments {
     private final JdbcClient jdbc;
     private final Schedule schedule;
     private final Accounts accounts;
-    private final RevisitScheduling revisits;
+    private final RevisitPlans revisits;
     private final Notifications notices;
     private final Clock clock;
     private final AuditLog audit;
     private final TransactionTemplate transactions;
 
     Appointments(JdbcClient jdbc, Schedule schedule, Notifications notices,
-                 Clock clock, TransactionTemplate transactions, RevisitScheduling revisits, Accounts accounts, AuditLog audit) {
+                 Clock clock, TransactionTemplate transactions, RevisitPlans revisits, Accounts accounts, AuditLog audit) {
         this.jdbc = jdbc;
         this.schedule = schedule;
         this.accounts = accounts;
@@ -63,13 +61,37 @@ public class Appointments {
                     .param(actor.patientId()).query(Appointment.class).list();
         }
         if (actor.has("DOCTOR")) {
-            return Schedule.scoped(jdbc.sql(VIEW + " where d.user_id = :staff and " + Schedule.STAFF_SCOPE
-                    + " order by s.starts_at desc, a.id desc limit 100"), actor).query(Appointment.class).list();
+            return consultations(actor, null, null, null, null, 100);
         }
         Schedule.requireOperations(actor);
         return Schedule.scoped(jdbc.sql(VIEW + " where " + STOP_AFFECTED + " and " + Schedule.STAFF_SCOPE
                 + " order by s.starts_at desc, a.id desc limit 100"), actor).query(Appointment.class).list();
     }
+
+    ConsultationPage consultationPage(Actor actor, String status, Boolean afterActive, OffsetDateTime afterStart, Long afterId) {
+        if (!actor.has("DOCTOR")) throw Problems.missing();
+        if ((afterActive == null) != (afterId == null) || (afterStart == null) != (afterId == null)) {
+            throw Problems.invalid("接诊列表分页参数不完整。");
+        }
+        var rows = consultations(actor, status, afterActive, afterStart, afterId, 51);
+        var last = rows.size() > 50 ? rows.get(49) : null;
+        return new ConsultationPage(rows.stream().limit(50).toList(), last == null ? null : new ConsultationCursor(
+                List.of("CHECKED_IN", "IN_CONSULT").contains(last.status()), last.startsAt(), last.id()));
+    }
+
+    private List<Appointment> consultations(Actor actor, String status, Boolean afterActive, OffsetDateTime afterStart,
+                                            Long afterId, int limit) {
+        return Schedule.scoped(jdbc.sql(VIEW + " where d.user_id = :staff and " + Schedule.STAFF_SCOPE + """
+                and (cast(:status as text) is null or a.status = :status)
+                and (cast(:id as bigint) is null or (a.status in ('CHECKED_IN', 'IN_CONSULT'), s.starts_at, a.id)
+                    < (:active, :start, :id))
+                order by (a.status in ('CHECKED_IN', 'IN_CONSULT')) desc, s.starts_at desc, a.id desc limit :limit
+                """).param("status", status).param("active", afterActive).param("start", afterStart)
+                .param("id", afterId).param("limit", limit), actor).query(Appointment.class).list();
+    }
+
+    record ConsultationCursor(boolean active, OffsetDateTime startsAt, long id) { }
+    record ConsultationPage(List<Appointment> appointments, ConsultationCursor nextCursor) { }
 
     AppointmentPage history(Actor actor, String status, Long afterId) {
         if (!actor.has("PATIENT")) throw Problems.missing();

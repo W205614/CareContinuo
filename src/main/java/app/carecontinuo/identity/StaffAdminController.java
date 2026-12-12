@@ -1,6 +1,5 @@
 package app.carecontinuo.identity;
 
-import app.carecontinuo.followup.Followups;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import java.security.Principal;
@@ -21,12 +20,10 @@ import org.springframework.web.bind.annotation.RestController;
 class StaffAdminController {
     private final Accounts accounts;
     private final StaffAdministration administration;
-    private final Followups followups;
 
-    StaffAdminController(Accounts accounts, StaffAdministration administration, Followups followups) {
+    StaffAdminController(Accounts accounts, StaffAdministration administration) {
         this.accounts = accounts;
         this.administration = administration;
-        this.followups = followups;
     }
 
     @GetMapping("/departments")
@@ -69,18 +66,5 @@ class StaffAdminController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void revoke(Principal principal, @PathVariable @Positive long id) {
         administration.revoke(accounts.actor(principal), id);
-    }
-
-    @GetMapping("/assignments")
-    Followups.AssignmentPage assignments(Principal principal, @RequestParam @Positive long departmentId,
-                                         @RequestParam(required = false) @Positive Long afterId) {
-        return followups.unassigned(accounts.actor(principal), departmentId, afterId);
-    }
-
-    @PostMapping("/followups/{id}/reassign")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    void reassign(Principal principal, @PathVariable @Positive long id,
-                  @Valid @RequestBody Followups.Reassignment input) {
-        followups.reassign(accounts.actor(principal), id, input);
     }
 }

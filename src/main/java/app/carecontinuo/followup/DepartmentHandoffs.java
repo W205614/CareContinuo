@@ -1,12 +1,10 @@
 package app.carecontinuo.followup;
 
-import app.carecontinuo.audit.AuditLog;
 import app.carecontinuo.care.Episodes;
 import app.carecontinuo.common.Problems;
 import app.carecontinuo.followup.Followups.Task;
 import app.carecontinuo.identity.Accounts;
 import app.carecontinuo.identity.Accounts.Actor;
-import app.carecontinuo.notification.Notifications;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
@@ -22,7 +20,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 class DepartmentHandoffs {
-    private static final String WORK = "FOLLOWUP_HANDOFF";
     private static final String CANDIDATES = """
             from department d join staff_department sd on sd.department_id = d.id
             join app_user u on u.id = sd.user_id join user_role r on r.user_id = u.id
@@ -48,19 +45,17 @@ class DepartmentHandoffs {
     private final Followups followups;
     private final Episodes episodes;
     private final Accounts accounts;
-    private final Notifications notices;
-    private final AuditLog audit;
+    private final HandoffOutcomes outcomes;
     private final Clock clock;
     private final TransactionTemplate transactions;
 
     DepartmentHandoffs(JdbcClient jdbc, Followups followups, Episodes episodes, Accounts accounts,
-                        Notifications notices, AuditLog audit, Clock clock, TransactionTemplate transactions) {
+                        HandoffOutcomes outcomes, Clock clock, TransactionTemplate transactions) {
         this.jdbc = jdbc;
         this.followups = followups;
         this.episodes = episodes;
         this.accounts = accounts;
-        this.notices = notices;
-        this.audit = audit;
+        this.outcomes = outcomes;
         this.clock = clock;
         this.transactions = transactions;
     }
@@ -78,6 +73,18 @@ class DepartmentHandoffs {
         return scope(jdbc.sql(VIEW + ACCESS + " order by (h.status = 'PENDING') desc, h.id desc limit 50"), actor)
                 .query(View.class).list();
     }
+
+    Page page(Actor actor, Long afterId) {
+        var query = scope(jdbc.sql(VIEW + ACCESS + """
+                 and (cast(:cursor as bigint) is null or (h.status = 'PENDING', h.id) < (:pending, :cursor))
+                 order by (h.status = 'PENDING') desc, h.id desc limit 51
+                """), actor);
+        boolean pending = afterId != null && get(actor, afterId).status().equals("PENDING");
+        var rows = query.param("cursor", afterId).param("pending", pending).query(View.class).list();
+        return new Page(rows.stream().limit(50).toList(), rows.size() > 50 ? rows.get(49).id() : null);
+    }
+
+    record Page(List<View> handoffs, Long nextCursor) { }
 
     View get(Actor actor, long id) {
         var view = jdbc.sql(VIEW + ACCESS + " and h.id = :id").param("id", id);
@@ -114,8 +121,7 @@ class DepartmentHandoffs {
                     to_department_id, created_at, due_at) values (?, ?, ?, ?, ?, ?, ?, ?) returning id
                 """).params(taskId, task.publishedRevisionId(), sender.id(), input.recipientId(), task.ownerDepartmentId(),
                         input.departmentId(), now, due).query(Long.class).single();
-        notices.openWork(WORK, id, "FOLLOWUP", input.recipientId(), due);
-        audit.record(sender.id(), WORK, id, "REQUEST");
+        outcomes.requested(id, sender.id(), input.recipientId(), due);
         return id;
     }
 
@@ -134,10 +140,10 @@ class DepartmentHandoffs {
         }
         if (input.action() == Action.ACCEPT) {
             followups.moveOwner(task, actor.id(), handoff.toDepartmentId());
-            resolve(handoff, "ACCEPTED", actor.id(), now, null, "已确认接手");
+            outcomes.resolve(id, "ACCEPTED", actor.id(), now, null, "已确认接手");
         } else {
             if (input.reason() == null || input.reason().isBlank()) throw Problems.invalid("请填写退回原因。");
-            resolve(handoff, "RETURNED", actor.id(), now, input.reason().strip(), "已退回原负责人");
+            outcomes.resolve(id, "RETURNED", actor.id(), now, input.reason().strip(), "已退回原负责人");
         }
     }
 
@@ -163,22 +169,9 @@ class DepartmentHandoffs {
     }
 
     private boolean settleUnavailable(Handoff handoff, Task task, OffsetDateTime now) {
-        if (!now.isBefore(handoff.dueAt())) {
-            resolve(handoff, "TIMED_OUT", null, now, null, "交接超时");
-            return true;
-        }
-        if (!matches(handoff, task)) {
-            resolve(handoff, "SUPERSEDED", null, now, null, "随访已变更");
-            return true;
-        }
-        return false;
-    }
-
-    private void resolve(Handoff handoff, String status, Long actor, OffsetDateTime now, String reason, String resolution) {
-        jdbc.sql("update followup_handoff set status = ?, resolved_at = ?, return_reason = ? where id = ?")
-                .params(status, now, reason, handoff.id()).update();
-        notices.closeWork(WORK, handoff.id(), actor, resolution);
-        audit.record(actor, WORK, handoff.id(), status);
+        if (now.isBefore(handoff.dueAt()) && matches(handoff, task)) return false;
+        outcomes.invalidate(handoff.id(), handoff.dueAt(), now);
+        return true;
     }
 
     private boolean eligible(long recipient, long department) {

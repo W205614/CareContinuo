@@ -8,6 +8,7 @@ import app.carecontinuo.identity.Accounts;
 import app.carecontinuo.identity.Accounts.Actor;
 import app.carecontinuo.notification.Notifications;
 import app.carecontinuo.scheduling.AppointmentWindow;
+import app.carecontinuo.scheduling.RevisitWindow;
 import app.carecontinuo.scheduling.Schedule;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -36,7 +37,7 @@ public class Followups {
             join app_user owner on owner.id = t.owner_id
             """;
     private static final String REVISION_SQL = """
-            select id, version_number, source_version, author_id, task_kind, title, instructions, due_at, manual_reference,
+            select id as revision_id, version_number, source_version, author_id, task_kind, title, instructions, due_at, manual_reference,
               revisit_from, revisit_to, revisit_department_id,
               (select d.name from department d where d.id = followup_revision.revisit_department_id) as revisit_department
             from followup_revision where task_id = ?
@@ -59,10 +60,11 @@ public class Followups {
     private final Schedule schedule;
     private final TransactionTemplate transactions;
     private final AgentCandidateFeedback agentFeedback;
+    private final HandoffOutcomes handoffOutcomes;
 
     Followups(JdbcClient jdbc, Episodes episodes, Notifications notices, AuditLog audit,
               Clock clock, TransactionTemplate transactions, Accounts accounts, FollowupRequests requests, Schedule schedule,
-              AgentCandidateFeedback agentFeedback) {
+              AgentCandidateFeedback agentFeedback, HandoffOutcomes handoffOutcomes) {
         this.jdbc = jdbc;
         this.episodes = episodes;
         this.accounts = accounts;
@@ -73,54 +75,7 @@ public class Followups {
         this.requests = requests;
         this.schedule = schedule;
         this.agentFeedback = agentFeedback;
-    }
-
-    public List<View> list(Actor actor, boolean actionable) {
-        if (actor.has("PATIENT")) {
-            var tasks = jdbc.sql(TASK_SQL + (actionable ? """
-                    join followup_revision published on published.id = t.published_revision_id
-                    where e.patient_id = ? and t.status <> 'CLOSED'
-                      and (t.needs_review or t.status in ('DISPATCHED', 'PATIENT_REPLIED'))
-                    order by t.needs_review desc, published.due_at, t.id limit 100
-                    """ : " where e.patient_id = ? and t.published_revision_id is not null order by t.id desc limit 100"))
-                    .param(actor.patientId()).query(Task.class).list();
-            return tasks.stream().map(task -> view(actor, task, false)).toList();
-        }
-        if (!actor.has("FOLLOWUP") && !actor.has("REVIEWER")) throw Problems.missing();
-        var tasks = jdbc.sql(TASK_SQL + """
-                where (t.owner_id = :staff and :followup and (
-                    (:demo and t.owner_department_id = e.department_id) or exists(select 1 from staff_department sd
-                        where sd.user_id = :staff and sd.department_id = t.owner_department_id)))
-                or (t.reviewer_id = :staff and :reviewer and (:demo or exists(select 1 from staff_department sd
-                    where sd.user_id = :staff and sd.department_id = e.department_id)))
-                order by t.id desc limit 100
-                """).param("staff", actor.id()).param("followup", actor.has("FOLLOWUP"))
-                .param("reviewer", actor.has("REVIEWER")).param("demo", actor.demo()).query(Task.class).list();
-        return tasks.stream().map(task -> view(actor, task, false)).toList();
-    }
-
-    History history(Actor actor, Boolean closed, Kind kind, Long afterId) {
-        if (!actor.has("PATIENT")) throw Problems.missing();
-        var rows = jdbc.sql(TASK_SQL + """
-                join followup_revision published on published.id = t.published_revision_id
-                where e.patient_id = :patient
-                  and (cast(:closed as boolean) is null or (t.status in ('CLOSED', 'VERIFIED')) = :closed)
-                  and (cast(:kind as text) is null or published.task_kind = :kind)
-                  and (cast(:cursor as bigint) is null or t.id < :cursor)
-                order by t.id desc limit 51
-                """).param("patient", actor.patientId()).param("closed", closed)
-                .param("kind", kind == null ? null : kind.name()).param("cursor", afterId).query(Task.class).list();
-        return new History(rows.stream().limit(50).map(task -> view(actor, task, false)).toList(),
-                rows.size() > 50 ? rows.get(49).id() : null);
-    }
-
-    record History(List<View> tasks, Long nextCursor) { }
-
-    public View get(Actor actor, long id) {
-        var task = load(id);
-        authorize(actor, task);
-        audit.record(actor.id(), "FOLLOWUP", id, "READ");
-        return view(actor, task, true);
+        this.handoffOutcomes = handoffOutcomes;
     }
 
     RevisitWindow publishedRevisitWindow(Actor actor, long id) {
@@ -242,14 +197,14 @@ public class Followups {
         var latest = jdbc.sql("""
                 select stage, patient_message, created_at from followup_result_update
                 where revision_id = ? order by id desc limit 1
-                """).param(published.id()).query(ResultUpdate.class).optional();
+                """).param(published.revisionId()).query(ResultUpdate.class).optional();
         if (latest.isPresent() && stage.equals(latest.get().stage())
                 && Objects.equals(message, latest.get().patientMessage())) return;
         long updateId = jdbc.sql("""
                 insert into followup_result_update(revision_id, actor_id, stage, patient_message)
                 values (?, ?, ?, ?) returning id
-                """).param(published.id()).param(actor.id()).param(stage).param(message).query(Long.class).single();
-        notices.enqueueResultUpdate(task.patientId(), task.episodeId(), id, published.id(), updateId, OffsetDateTime.now(clock));
+                """).param(published.revisionId()).param(actor.id()).param(stage).param(message).query(Long.class).single();
+        notices.enqueueResultUpdate(task.patientId(), task.episodeId(), id, published.revisionId(), updateId, OffsetDateTime.now(clock));
         audit.record(actor.id(), "FOLLOWUP", id, input.stage().name());
     }
 
@@ -273,7 +228,7 @@ public class Followups {
                 values (?, ?, ?, ?, 'DRAFT') returning id
                 """).params(episodeId, actor.id(), reviewerId, episode.departmentId()).query(Long.class).single();
         long revisionId = saveRevision(actor, id, 1, episode, draft, null);
-        if (origin != null) agentFeedback.recordSaved(current, episode, origin, draft, revisionId);
+        if (origin != null) agentFeedback.recordSaved(current, episode, origin, draft.candidate(), revisionId);
         return id;
     }
 
@@ -287,10 +242,24 @@ public class Followups {
         if (!List.of("DRAFT", "APPROVED").contains(task.status())) {
             throw Problems.conflict("当前随访状态不允许修改草稿。");
         }
+        requireCompatibleKind(task, draft.kind().name());
         int version = task.versionNumber() + 1;
         long revisionId = saveRevision(actor, id, version, episode, draft, task.crossDepartment() ? task.publishedRevisionId() : null);
-        if (origin != null) agentFeedback.recordSaved(actor, episode, origin, draft, revisionId);
+        if (origin != null) agentFeedback.recordSaved(actor, episode, origin, draft.candidate(), revisionId);
         jdbc.sql("update followup_task set version_number = ?, status = 'DRAFT' where id = ?").params(version, id).update();
+    }
+
+    private void requireCompatibleKind(Task task, String kind) {
+        if (!kind.equals("REVISIT") && task.publishedRevisionId() != null && hasVisit(task.id())) {
+            throw Problems.conflict("已有复诊预约或接诊记录，不能变更随访类型。");
+        }
+    }
+
+    boolean hasVisit(long taskId) {
+        return jdbc.sql("""
+                select exists(select 1 from followup_appointment r join appointment a on a.id = r.appointment_id
+                    where r.task_id = ? and a.status in ('BOOKED', 'CHECKED_IN', 'IN_CONSULT', 'COMPLETED', 'STOPPED'))
+                """).param(taskId).query(Boolean.class).single();
     }
 
     List<Episodes.Segment> handoffSources(Actor actor, long id) {
@@ -403,7 +372,7 @@ public class Followups {
         boolean approve = input.action() == Action.APPROVE;
         String decision = approve ? "APPROVED" : "RETURNED";
         jdbc.sql("insert into followup_review(revision_id, actor_id, decision, reason) values (?, ?, ?, ?)")
-                .param(revision.id()).param(actor.id()).param(decision).param(approve ? input.note() : note(input)).update();
+                .param(revision.revisionId()).param(actor.id()).param(decision).param(approve ? input.note() : note(input)).update();
         transition(task, approve ? "APPROVED" : "DRAFT");
         notices.closeWork("FOLLOWUP_REVIEW", task.id(), actor.id(), approve ? "审核通过" : "退回修改");
     }
@@ -411,11 +380,12 @@ public class Followups {
     private void dispatch(Actor actor, Task task, Revision revision) {
         requireIndependentReviewer(actor, task, revision);
         requireStatus(task, "APPROVED");
+        requireCompatibleKind(task, revision.taskKind());
         requireRevisitWindow(revision);
         if (!jdbc.sql("""
                 select exists(select 1 from followup_review
                   where revision_id = ? and decision = 'APPROVED' and actor_id <> ?)
-                """).params(revision.id(), revision.authorId()).query(Boolean.class).single()) {
+                """).params(revision.revisionId(), revision.authorId()).query(Boolean.class).single()) {
             throw Problems.conflict("当前随访版本须由其他医护审核通过。");
         }
         if (jdbc.sql("""
@@ -429,10 +399,10 @@ public class Followups {
         String title = task.publishedRevisionId() == null ? "有新的随访安排" : "随访安排已更正";
         jdbc.sql("""
                 update followup_task set status = 'DISPATCHED', published_revision_id = ?, needs_review = false where id = ?
-                """).params(revision.id(), task.id()).update();
-        notices.enqueueFollowup(task.patientId(), task.episodeId(), task.id(), revision.id(), kind, title, now);
+                """).params(revision.revisionId(), task.id()).update();
+        notices.enqueueFollowup(task.patientId(), task.episodeId(), task.id(), revision.revisionId(), kind, title, now);
         if (revision.dueAt().minusDays(1).isAfter(now)) {
-            notices.enqueueFollowup(task.patientId(), task.episodeId(), task.id(), revision.id(),
+            notices.enqueueFollowup(task.patientId(), task.episodeId(), task.id(), revision.revisionId(),
                     "FOLLOWUP_DUE", "随访安排即将到期", revision.dueAt().minusDays(1));
         }
         notices.closeWork("SOURCE_CHANGED", task.id(), actor.id(), "更正后的版本已派发");
@@ -489,6 +459,7 @@ public class Followups {
                     and kind = 'FOLLOWUP_REVIEW' and object_id = ?
                     """).params(reviewer, id).update();
         }
+        handoffOutcomes.invalidatePending(id, OffsetDateTime.now(clock));
         audit.record(actor.id(), "FOLLOWUP", id, "REASSIGN");
     }
 
@@ -504,6 +475,7 @@ public class Followups {
         if (owner == task.reviewerId()) throw Problems.invalid("随访负责人不能同时审核该任务。");
         requireReplacement(task, owner);
         moveOwner(task, owner, task.ownerDepartmentId());
+        handoffOutcomes.invalidatePending(task.id(), OffsetDateTime.now(clock));
         feedback(actor, task, "CONTACT", "任务转派 · " + reason);
     }
 
@@ -579,64 +551,16 @@ public class Followups {
                 """).param(task.id()).param(actor.id()).param(note(input)).param(input.encounterId()).update();
     }
 
-    private View view(Actor actor, Task task, boolean expanded) {
-        boolean patient = actor.has("PATIENT");
-        var revision = patient ? publishedRevision(task) : revision(task);
-        List<Episodes.Segment> sources = patient || !expanded ? List.of() : revisionSources(revision.id());
-        Comparison previous = null;
-        if (expanded && !patient && actor.has("REVIEWER") && actor.id() == task.reviewerId()
-                && task.publishedRevisionId() != null && task.publishedRevisionId() != revision.id()) {
-            var published = publishedRevision(task);
-            previous = new Comparison(published.versionNumber(), published.title(), published.taskKind(),
-                    published.revisitDepartment(), published.revisitFrom(), published.revisitTo(),
-                    published.dueAt(), published.instructions(), published.manualReference(),
-                    revisionSources(published.id()));
-        }
-        String feedbackSql = """
-                select f.id, f.kind, f.detail, f.created_at, u.display_name as actor, f.source_encounter_id
-                from followup_feedback f join app_user u on u.id = f.actor_id where f.task_id = ?
-                """ + (patient ? " and f.kind = 'PATIENT'" : "") + " order by f.id";
-        List<Feedback> entries = expanded ? jdbc.sql(feedbackSql).param(task.id()).query(Feedback.class).list() : List.of();
-        List<Review> reviews = patient || !expanded ? List.of() : jdbc.sql("""
-                select id, decision, reason, created_at from followup_review where revision_id = ? order by id
-                """).param(revision.id()).query(Review.class).list();
-        boolean closed = task.status().equals("CLOSED");
-        boolean needsReview = !closed && task.needsReview();
-        String instructions = patient && (needsReview || closed) ? null : revision.instructions();
-        String state = patient && needsReview ? "UNDER_CORRECTION" : task.status();
-        int version = patient ? revision.versionNumber() : task.versionNumber();
-        List<ResultUpdate> results = !expanded || !revision.taskKind().equals("PENDING_RESULT") || patient && (needsReview || closed)
-                ? List.of() : jdbc.sql("""
-                select stage, case when :includeMessage then patient_message end as patient_message, created_at
-                from followup_result_update where revision_id = :revision order by id desc
-                """).param("includeMessage", !patient || actor.demo()).param("revision", revision.id()).query(ResultUpdate.class).list();
-        return new View(task.id(), task.episodeId(), task.reference(), task.patient(), task.ownerId(), task.ownerName(),
-                task.reviewerId(), task.departmentId(), task.ownerDepartmentId(),
-                state, version, needsReview, revision.taskKind(), revision.title(), instructions,
-                revision.dueAt(), revision.revisitFrom(), revision.revisitTo(), revision.revisitDepartmentId(),
-                revision.revisitDepartment(), patient ? null : revision.manualReference(), sources, entries, reviews,
-                expanded ? requests.history(task.id()) : List.of(), expanded ? requests.replies(task.id()) : List.of(), previous, results);
-    }
-
-    private List<Episodes.Segment> revisionSources(long revisionId) {
-        return jdbc.sql("""
-                select g.id, s.title, v.id as version_id, v.version_number, g.page_number, g.line_number, g.excerpt
-                from followup_revision_source r join document_segment g on g.id = r.segment_id
-                join document_version v on g.version_id = v.id join source_document s on v.document_id = s.id
-                where r.revision_id = ? order by s.id, g.id
-                """).param(revisionId).query(Episodes.Segment.class).list();
-    }
-
     Task load(long id) {
         return jdbc.sql(TASK_SQL + " where t.id = ?").param(id).query(Task.class).optional().orElseThrow(Problems::missing);
     }
 
-    private Revision revision(Task task) {
+    Revision revision(Task task) {
         return jdbc.sql(REVISION_SQL + " and version_number = ?").params(task.id(), task.versionNumber())
                 .query(Revision.class).single();
     }
 
-    private Revision publishedRevision(Task task) {
+    Revision publishedRevision(Task task) {
         return jdbc.sql(REVISION_SQL + " and id = ?").params(task.id(), task.publishedRevisionId()).query(Revision.class).single();
     }
 
@@ -650,7 +574,7 @@ public class Followups {
         jdbc.sql("update followup_task set status = ? where id = ?").params(status, task.id()).update();
     }
 
-    private static void authorize(Actor actor, Task task) {
+    static void authorize(Actor actor, Task task) {
         if (actor.has("PATIENT") && Long.valueOf(task.patientId()).equals(actor.patientId())
                 && task.publishedRevisionId() != null) return;
         if (actor.has("FOLLOWUP") && task.ownerId() == actor.id() && inOwnerDepartment(actor, task)
@@ -702,28 +626,21 @@ public class Followups {
     public record Draft(@NotNull Kind kind, @NotBlank @Size(max = 140) String title,
                         @NotBlank @Size(max = 4000) String instructions, @NotNull OffsetDateTime dueAt,
                         @NotNull @Size(max = 40) List<@NotNull @Positive Long> segmentIds, @Size(max = 600) String manualReference,
-                        LocalDate revisitFrom, LocalDate revisitTo, @Positive Long revisitDepartmentId) { }
+                        LocalDate revisitFrom, LocalDate revisitTo, @Positive Long revisitDepartmentId) {
+        AgentCandidateFeedback.SavedCandidate candidate() {
+            var due = dueAt.atZoneSameInstant(java.time.ZoneId.of("Asia/Shanghai")).toLocalDate();
+            return new AgentCandidateFeedback.SavedCandidate(kind.name(), title, instructions, segmentIds,
+                    kind == Kind.REVISIT ? revisitFrom : due, kind == Kind.REVISIT ? revisitTo : due);
+        }
+    }
     public record ActionInput(@NotNull Action action, @Positive int version, @Size(max = 2000) String note,
                               @Positive Long newOwnerId, ClosureReason closureReason, @Positive Long encounterId) { }
-    public record View(long id, long episodeId, String reference, String patient, long ownerId, String ownerName, long reviewerId, long departmentId,
-                       long ownerDepartmentId, String status, int version, boolean needsReview, String kind, String title, String instructions,
-                       OffsetDateTime dueAt, LocalDate revisitFrom, LocalDate revisitTo, Long revisitDepartmentId,
-                       String revisitDepartment, String manualReference, List<Episodes.Segment> sources,
-                       List<Feedback> feedback, List<Review> reviews, List<FollowupRequests.View> requests,
-                       List<FollowupRequests.Reply> replies, Comparison previous, List<ResultUpdate> resultUpdates) { }
-    public record Comparison(int version, String title, String kind, String revisitDepartment,
-                             LocalDate revisitFrom, LocalDate revisitTo,
-                             OffsetDateTime dueAt, String instructions, String manualReference,
-                             List<Episodes.Segment> sources) { }
-    public record Feedback(long id, String kind, String detail, OffsetDateTime createdAt, String actor,
-                           Long sourceEncounterId) { }
-    public record Review(long id, String decision, String reason, OffsetDateTime createdAt) { }
     record Task(long id, long episodeId, long patientId, long ownerId, long reviewerId, String status,
                 int versionNumber, Long publishedRevisionId, boolean needsReview, String reference, String patient,
                 long departmentId, long ownerDepartmentId, String ownerName) {
         boolean crossDepartment() { return ownerDepartmentId != departmentId; }
     }
-    private record Revision(long id, int versionNumber, int sourceVersion, long authorId, String taskKind, String title,
+    record Revision(long revisionId, int versionNumber, int sourceVersion, long authorId, String taskKind, String title,
                             String instructions, OffsetDateTime dueAt, String manualReference, LocalDate revisitFrom,
                             LocalDate revisitTo, Long revisitDepartmentId, String revisitDepartment) {
         RevisitWindow revisitWindow() {

@@ -92,7 +92,10 @@ Extract a pending result only when the text explicitly calls for following it up
 is no actionable item or conflict. Set dueDate only for a single explicit calendar day supported by the cited plan
 itself; quote that day along with the action. For a relative date, range, or only a month/day, use null and preserve
 the source wording. An explicit correction supersedes the old plan; contradictory active instructions with no
-clear correction are a conflict. Keep distinct follow-up items separate and avoid duplicates."""
+clear correction are a conflict. Keep distinct follow-up items separate and avoid duplicates.
+Check each fragment for both kinds of item. A later fragment about a different task does not replace an earlier
+plan. Before returning, check that every distinct active arrangement has a cited candidate, including a revisit
+and a pending result documented in separate fragments."""
 
 EXPLICIT_DATE = re.compile(
     r"(?<![\d-])(\d{4})\s*(?:[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})(?!\d)|年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日)"
