@@ -77,11 +77,17 @@ public class Notifications {
     private final JdbcClient jdbc;
     private final TransactionTemplate transactions;
     private final Clock clock;
+    private final SlotWatchDelivery slotWatchDelivery;
 
-    Notifications(JdbcClient jdbc, TransactionTemplate transactions, Clock clock) {
+    public interface SlotWatchDelivery {
+        boolean validateForDelivery(long eventId);
+    }
+
+    Notifications(JdbcClient jdbc, TransactionTemplate transactions, Clock clock, SlotWatchDelivery slotWatchDelivery) {
         this.jdbc = jdbc;
         this.transactions = transactions;
         this.clock = clock;
+        this.slotWatchDelivery = slotWatchDelivery;
     }
 
     public void enqueue(String key, long patientId, String kind, long objectId, String title, OffsetDateTime at) {
@@ -151,7 +157,7 @@ public class Notifications {
         if (!tryLockEpisode(id)) return;
         var event = pending(id);
         if (event == null || event.blockedByConflict()) return;
-        if (event.episodeId() != null && !dispatchable(event)) {
+        if (event.episodeId() != null && !dispatchable(id, event)) {
             jdbc.sql("update outbox_event set state = 'STALE' where id = ?").param(id).update();
             closeWork("NOTIFICATION_FAILED", id, null, "当前版本不再适用此提醒");
             return;
@@ -200,7 +206,8 @@ public class Notifications {
                 """).param(eventId).query(Long.class).optional();
     }
 
-    private boolean dispatchable(Pending event) {
+    private boolean dispatchable(long id, Pending event) {
+        if (event.kind().equals("FOLLOWUP_SLOT_AVAILABLE") && !slotWatchDelivery.validateForDelivery(id)) return false;
         return jdbc.sql("""
                 select exists(select 1 from followup_task t join care_episode e on e.id = t.episode_id
                   join followup_revision r on r.id = t.published_revision_id and r.source_version = e.source_version

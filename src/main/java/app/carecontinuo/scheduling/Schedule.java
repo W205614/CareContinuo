@@ -1,7 +1,6 @@
 package app.carecontinuo.scheduling;
 
 import app.carecontinuo.common.Problems;
-import app.carecontinuo.followup.RevisitWindow;
 import app.carecontinuo.identity.Accounts;
 import app.carecontinuo.identity.Accounts.Actor;
 import jakarta.validation.constraints.Max;

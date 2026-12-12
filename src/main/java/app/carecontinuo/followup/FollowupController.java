@@ -28,15 +28,17 @@ import org.springframework.web.bind.annotation.RestController;
 class FollowupController {
     private final Accounts accounts;
     private final Followups followups;
+    private final FollowupQueries queries;
     private final Revisits revisits;
     private final RevisitWatches watches;
     private final FollowupTemplates templates;
     private final DepartmentHandoffs handoffs;
 
-    FollowupController(Accounts accounts, Followups followups, Revisits revisits, RevisitWatches watches,
+    FollowupController(Accounts accounts, Followups followups, FollowupQueries queries, Revisits revisits, RevisitWatches watches,
                        FollowupTemplates templates, DepartmentHandoffs handoffs) {
         this.accounts = accounts;
         this.followups = followups;
+        this.queries = queries;
         this.revisits = revisits;
         this.watches = watches;
         this.templates = templates;
@@ -44,13 +46,23 @@ class FollowupController {
     }
 
     @GetMapping
-    List<Followups.View> list(Principal principal, @RequestParam(defaultValue = "false") boolean actionable) {
-        return followups.list(accounts.actor(principal), actionable);
+    List<FollowupQueries.View> list(Principal principal, @RequestParam(defaultValue = "false") boolean actionable) {
+        return queries.list(accounts.actor(principal), actionable);
+    }
+
+    @GetMapping("/page")
+    FollowupQueries.History staffPage(Principal principal, @RequestParam(required = false) @Positive Long afterId) {
+        return queries.staffPage(accounts.actor(principal), afterId);
     }
 
     @GetMapping("/handoffs")
     List<DepartmentHandoffs.View> handoffs(Principal principal) {
         return handoffs.list(accounts.actor(principal));
+    }
+
+    @GetMapping("/handoffs/page")
+    DepartmentHandoffs.Page handoffPage(Principal principal, @RequestParam(required = false) @Positive Long afterId) {
+        return handoffs.page(accounts.actor(principal), afterId);
     }
 
     @GetMapping("/handoffs/{id}")
@@ -93,15 +105,15 @@ class FollowupController {
     }
 
     @GetMapping("/history")
-    Followups.History history(Principal principal, @RequestParam(required = false) Boolean closed,
+    FollowupQueries.History history(Principal principal, @RequestParam(required = false) Boolean closed,
                               @RequestParam(required = false) Followups.Kind kind,
                               @RequestParam(required = false) @Positive Long afterId) {
-        return followups.history(accounts.actor(principal), closed, kind, afterId);
+        return queries.history(accounts.actor(principal), closed, kind, afterId);
     }
 
     @GetMapping("/{id}")
-    Followups.View get(Principal principal, @PathVariable long id) {
-        return followups.get(accounts.actor(principal), id);
+    FollowupQueries.View get(Principal principal, @PathVariable long id) {
+        return queries.get(accounts.actor(principal), id);
     }
 
     @PostMapping

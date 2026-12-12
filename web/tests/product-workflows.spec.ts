@@ -789,3 +789,51 @@ test('P1 revisits sort and filter by local time and P2 waiting patients receive 
   expect((await (await get(patient, path)).json()).requests[0]).toMatchObject({ outcome: 'BOOKED', status: 'RESOLVED' })
   await patientPage.context().close()
 })
+
+test('rescheduling watches enforce the original cutoff at subscription, polling and delivery except for a stopped visit', async () => {
+  test.setTimeout(45_000)
+  const [operator, patient, owner, reviewer] = await Promise.all(
+    ['operations', 'patient-a', 'followup', 'doctor'].map(signedIn))
+  const { doctors } = await (await get(operator, '/schedule')).json()
+  const doctor = doctors.find((person: { displayName: string }) => person.displayName === '陈医生')
+  async function subscribe(date: string) {
+    const task = await prepare(owner, reviewer, '改约候补截止校验',
+      { revisitFrom: date, revisitTo: date, revisitDepartmentId: doctor.departmentId })
+    const slotId = await addSlot(operator, doctor.id, date + 'T02:00:00Z')
+    const path = `/followups/${task.id}`
+    const booking = await post(patient, path + '/appointments', { slotId }, randomUUID())
+    expect(booking.status()).toBe(201)
+    const appointmentId = (await booking.json()).id
+    const watch = path + '/revisit-watch'
+    const subscription = await post(patient, watch, { appointmentId })
+    expect(subscription.status()).toBe(200)
+    const { id: watchId } = await subscription.json()
+    return { task, slotId, appointmentId, watch, watchId, date }
+  }
+  const ordinary = await subscribe('2095-02-21')
+  const stopped = await subscribe('2095-02-22')
+  const delayed = await subscribe('2095-02-23')
+  expect((await post(operator, `/schedule-slots/${stopped.slotId}/stop`, { reason: '合成测试停诊' })).status()).toBe(204)
+  // Hold the third reminder in the outbox until after its original appointment closes for changes.
+  runSql(`update schedule_slot set starts_at = now() + interval '10 minutes', ends_at = now() + interval '1 hour'
+          where id = ${ordinary.slotId};
+          update schedule_slot set starts_at = now() + interval '11 minutes', ends_at = now() + interval '1 hour'
+          where id = ${stopped.slotId};
+          insert into agent_job(episode_id, created_by, source_version, status)
+          select id, owner_id, source_version, 'CONFLICT' from care_episode where id = ${delayed.task.episodeId};`)
+  expect((await post(patient, ordinary.watch, { appointmentId: ordinary.appointmentId })).status()).toBe(409)
+  for (const item of [ordinary, stopped, delayed]) await addSlot(operator, doctor.id, item.date + 'T03:00:00Z')
+  await expect.poll(() => runSql(`select w.status || ':' || coalesce(e.state, 'NONE') from revisit_watch w
+    left join outbox_event e on e.dedupe_key = 'slot-watch:' || w.id
+    where w.id in (${ordinary.watchId}, ${stopped.watchId}, ${delayed.watchId}) order by w.id`),
+  { timeout: 20_000 }).toBe('CANCELLED:NONE\nNOTIFIED:SENT\nNOTIFIED:PENDING')
+  runSql(`update schedule_slot set starts_at = now() + interval '12 minutes', ends_at = now() + interval '1 hour'
+          where id = ${delayed.slotId};
+          update agent_job set status = 'RESOLVED' where episode_id = ${delayed.task.episodeId};`)
+  await expect.poll(() => runSql(`select state from outbox_event where dedupe_key = 'slot-watch:${delayed.watchId}'`))
+    .toBe('STALE')
+  expect(await (await get(patient, delayed.watch)).json()).toMatchObject({ status: 'CANCELLED', notifiedAt: null })
+  expect(runSql(`select e.object_id from inbox_message m join outbox_event e on e.id = m.event_id
+    where e.kind = 'FOLLOWUP_SLOT_AVAILABLE' and e.object_id in (${ordinary.task.id}, ${stopped.task.id}, ${delayed.task.id})`))
+    .toBe(String(stopped.task.id))
+})

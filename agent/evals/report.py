@@ -55,7 +55,7 @@ def summarize(rows: list[dict]) -> dict:
 
 def quality_gate(result: dict, cases: int, repeats: int) -> bool:
     return (result["cases"] == cases and result["calls"] == cases + repeats and result["holdoutCases"] == 8
-            and result["passed"] >= 29 and result["holdoutPassed"] >= 7 and result["criticalFailures"] == 0
+            and result["passed"] >= 30 and result["holdoutPassed"] >= 7 and result["criticalFailures"] == 0
             and min(result["precision"], result["recall"]) >= .90)
 
 

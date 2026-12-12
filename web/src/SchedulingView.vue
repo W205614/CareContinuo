@@ -2,12 +2,13 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import StopFollowups from './StopFollowups.vue'
+import DoctorConsultations from './DoctorConsultations.vue'
 import StopCallbackProgress from './StopCallbackProgress.vue'
 import RevisitAssistanceForm from './RevisitAssistanceForm.vue'
 import { api, mutate, type Actor } from './api'
 import { appointmentStates as states, noRevisitSlots, revisitQuery, type Appointment, type RevisitFilters, type RevisitSlotPage, type Schedule, type Slot } from './appointments'
 import RevisitSlotFilters from './RevisitSlotFilters.vue'
-import { requestStates, type Choice, type Directory, type Followup } from './followup'
+import { requestStates, type Followup } from './followup'
 import { fromShanghaiInput, shanghaiTime, shanghaiTimeOnVisitDay, toShanghaiInput } from './time'
 
 const props = defineProps<{ actor: Actor; refreshVersion: number; appointmentId?: number }>()
@@ -47,8 +48,6 @@ const moveNeedsAssistance = computed(() => moveAvailability.value === 'FULL' || 
 const focused = ref<Appointment>()
 const recordRows = computed(() => props.appointmentId ? focused.value ? [focused.value] : [] : records.value)
 const stopRefresh = ref(0)
-const activeCompletion = ref<number>()
-const activeCorrection = ref<number>()
 interface StopImpact {
   slotId: number; startsAt: string; doctor: string; department: string; alreadyStopped: boolean
   patients: { appointmentId: number; name: string; status: string }[]
@@ -59,12 +58,7 @@ const stopImpact = ref<StopImpact[]>([])
 const stopResults = ref<StopResult[]>([])
 const historyStatus = ref('')
 const historyCursor = ref<number | null>(null)
-const activeHandoff = ref<number>()
-const handoffOwner = ref(0)
-const staff = ref<Choice[]>([])
 const reason = ref('')
-const note = ref('')
-const returnPlan = ref('')
 const newSlot = ref({ doctorId: 0, startsAt: '', endsAt: '', capacity: 1, visitLocation: '', preparation: '' })
 const newDepartment = ref('')
 const newDoctor = ref({ username: '', displayName: '', departmentId: 0 })
@@ -77,20 +71,18 @@ const usableSlots = computed(() => activeMove.value?.followupId ? moveSlots.valu
     && (props.actor.demo || slot.doctorInDepartment)))
 
 async function refresh() {
+  if (!patient && !operations) return
   const [newSchedule] = await Promise.all([api<Schedule>('/schedule'), loadAppointments()])
   schedule.value = newSchedule
   if (!props.actor.demo) await loadSlots()
-  if (!operations && props.appointmentId) focused.value = await api<Appointment>(`/appointments/${props.appointmentId}`)
+  if (patient && props.appointmentId) focused.value = await api<Appointment>(`/appointments/${props.appointmentId}`)
   if (activeMove.value?.followupId) await loadMoveSlots()
   newSlot.value.doctorId ||= newSchedule.doctors[0]?.id ?? 0
   newDoctor.value.departmentId ||= newSchedule.departments[0]?.id ?? 0
 }
 
 async function loadAppointments(afterId?: number) {
-  if (!patient) {
-    records.value = await api<Appointment[]>('/appointments')
-    return
-  }
+  if (!patient) return
   const query = new URLSearchParams()
   if (historyStatus.value) query.set('status', historyStatus.value)
   if (afterId) query.set('afterId', String(afterId))
@@ -245,22 +237,6 @@ async function copySlot(slot: Slot) {
   await nextTick()
   document.getElementById('new-slot-start')?.focus()
 }
-function reportCorrection(id: number) { activeCorrection.value = id; reason.value = '' }
-
-async function chooseHandoff(id: number) {
-  try {
-    staff.value = (await api<Directory>('/care-directory')).owners
-    handoffOwner.value = staff.value[0]?.id ?? 0
-    activeHandoff.value = id
-  } catch (failure) { error.value = (failure as Error).message }
-}
-
-function submitHandoff(id: number) {
-  return run(async () => {
-    await mutate(`/appointments/${id}/return-plan`, { ownerId: handoffOwner.value })
-    activeHandoff.value = undefined
-  }, '门诊复诊安排已交接。')
-}
 
 async function refreshWithFeedback() {
   try { await refresh() } catch (failure) { error.value = (failure as Error).message }
@@ -273,7 +249,7 @@ onMounted(() => {
 onUnmounted(() => window.clearInterval(timeRefresh))
 watch(() => props.refreshVersion, refreshWithFeedback)
 watch(() => props.appointmentId, async (id) => {
-  if (operations) return
+  if (!patient) return
   focused.value = undefined
   activeMove.value = undefined
   confirmingCancellation.value = undefined
@@ -395,12 +371,14 @@ watch(() => props.appointmentId, async (id) => {
     </section>
     <StopFollowups v-if="operations" :appointment-id="appointmentId" :refresh-version="stopRefresh + refreshVersion"
       :actor-id="actor.id" @changed="emit('changed')" />
-    <section v-if="patient || doctor" id="selected-appointment" tabindex="-1" class="panel" aria-labelledby="appointment-title">
+    <DoctorConsultations v-if="doctor && !patient" :appointment-id="operations ? undefined : appointmentId"
+      :refresh-version="refreshVersion" @changed="emit('changed')" />
+    <section v-if="patient" id="selected-appointment" tabindex="-1" class="panel" aria-labelledby="appointment-title">
       <div class="section-heading">
-        <h2 id="appointment-title">{{ patient ? '我的预约' : '接诊列表' }}</h2>
+        <h2 id="appointment-title">我的预约</h2>
         <RouterLink v-if="appointmentId" :to="{ path: '/workspace' }">查看全部预约</RouterLink>
       </div>
-      <form v-if="patient && !appointmentId" class="field-grid" @submit.prevent="filterAppointments()">
+      <form v-if="!appointmentId" class="field-grid" @submit.prevent="filterAppointments()">
         <label>预约历史状态<select v-model="historyStatus">
           <option value="">全部预约</option><option v-for="(label, key) in states" :key="key" :value="key">{{ label }}</option>
         </select></label>
@@ -411,32 +389,28 @@ watch(() => props.appointmentId, async (id) => {
       <ul class="record-list">
         <li v-for="item in recordRows" :key="item.id" class="record" :data-appointment-id="item.id">
           <div>
-            <strong>{{ patient ? item.doctor : item.patientName }} · {{ states[item.status] }}</strong>
+            <strong>{{ item.doctor }} · {{ states[item.status] }}</strong>
             <div>{{ shanghaiTime(item.startsAt) }} · {{ item.department }}</div>
-            <div v-if="patient && item.visitLocation">就诊地点 · {{ item.visitLocation }}</div>
-            <div v-if="patient && item.preparation" class="preserve-lines">就诊准备 · {{ item.preparation }}</div>
-            <template v-if="patient && item.status === 'BOOKED'">
+            <div v-if="item.visitLocation">就诊地点 · {{ item.visitLocation }}</div>
+            <div v-if="item.preparation" class="preserve-lines">就诊准备 · {{ item.preparation }}</div>
+            <template v-if="item.status === 'BOOKED'">
               <div><strong>{{ checkInState(item) }}</strong>（北京时间）</div>
               <div>签到窗口 · {{ shanghaiTimeOnVisitDay(item.checkInOpensAt, item.startsAt) }} 至 {{ shanghaiTimeOnVisitDay(item.checkInClosesAt, item.startsAt) }} 前</div>
               <div>退改约截止 · {{ shanghaiTimeOnVisitDay(item.bookingChangesCloseAt, item.startsAt) }} 前<span v-if="!canChange(item)">（已截止）</span></div>
             </template>
-            <div v-if="patient && item.status === 'CHECKED_IN'">已签到，请等待接诊。签到后无法在线退改约。</div>
+            <div v-if="item.status === 'CHECKED_IN'">已签到，请等待接诊。签到后无法在线退改约。</div>
             <div v-if="item.status === 'STOPPED'">{{ item.stopReason }}</div>
-            <div v-if="patient && item.status === 'STOPPED'">停诊后仍可改约或取消，无需签到。</div>
-            <StopCallbackProgress v-if="patient && appointmentId === item.id && item.stopReason" :appointment-id="item.id" />
+            <div v-if="item.status === 'STOPPED'">停诊后仍可改约或取消，无需签到。</div>
+            <StopCallbackProgress v-if="appointmentId === item.id && item.stopReason" :appointment-id="item.id" />
           </div>
           <div class="row-actions">
-            <template v-if="patient && ['BOOKED', 'STOPPED'].includes(item.status)">
+            <template v-if="['BOOKED', 'STOPPED'].includes(item.status)">
               <button type="button" v-if="item.status === 'BOOKED'" :disabled="busy || checkInState(item) !== '现在可以签到'"
                 class="secondary" @click="run(() => mutate(`/appointments/${item.id}/check-in`), '签到已确认。')">签到</button>
               <button type="button" class="secondary" :disabled="busy || !canChange(item)" @click="startMove(item)">改约</button>
               <button v-if="confirmingCancellation !== item.id" type="button" :disabled="busy || !canChange(item)"
                 class="secondary" @click="confirmingCancellation = item.id">取消预约</button>
             </template>
-            <button v-if="doctor && item.status === 'CHECKED_IN'" :disabled="busy" type="button" @click="run(() => mutate(`/appointments/${item.id}/start`), '已开始接诊。')">开始接诊</button>
-            <button v-if="doctor && item.status === 'IN_CONSULT' && activeCompletion !== item.id" type="button" @click="activeCompletion = item.id; note = ''; returnPlan = ''">录入接诊结果</button>
-            <button v-if="doctor && item.status === 'NO_SHOW' && activeCorrection !== item.id" type="button" class="secondary" @click="reportCorrection(item.id)">更正签到</button>
-            <button v-if="doctor && item.status === 'COMPLETED' && activeHandoff !== item.id" type="button" class="secondary" @click="chooseHandoff(item.id)">交接门诊复诊</button>
           </div>
           <div v-if="confirmingCancellation === item.id && canChange(item)" class="message-detail">
             <p>取消后，这笔预约将失效。需要就诊时请重新预约。</p>
@@ -445,21 +419,9 @@ watch(() => props.appointmentId, async (id) => {
               <button type="button" class="secondary" @click="confirmingCancellation = undefined">保留原预约</button>
             </div>
           </div>
-          <form v-if="activeCompletion === item.id" class="field-grid" @submit.prevent="run(async () => { await mutate(`/appointments/${item.id}/complete`, { note, returnPlan }); activeCompletion = undefined }, '接诊已完成。')">
-            <label>模拟接诊记录<textarea v-model.trim="note" maxlength="4000" required /></label>
-            <label>复诊安排<textarea v-model.trim="returnPlan" maxlength="2000" /></label>
-            <button :disabled="busy">确认完成</button>
-          </form>
-          <form v-if="activeCorrection === item.id" class="field-grid" @submit.prevent="run(async () => { await mutate(`/appointments/${item.id}/correct-attendance`, { reason }); activeCorrection = undefined }, '签到已更正。')">
-            <label>更正原因<input v-model.trim="reason" maxlength="400" required /></label><button :disabled="busy">确认更正</button>
-          </form>
-          <form v-if="activeHandoff === item.id" class="field-grid" @submit.prevent="submitHandoff(item.id)">
-            <label>随访接手人<select v-model.number="handoffOwner" required><option v-for="person in staff" :key="person.id" :value="person.id">{{ person.name }}</option></select></label>
-            <button :disabled="busy || !handoffOwner">确认交接</button>
-          </form>
         </li>
       </ul>
-      <button v-if="patient && !appointmentId && historyCursor" class="secondary" type="button"
+      <button v-if="!appointmentId && historyCursor" class="secondary" type="button"
         @click="filterAppointments(historyCursor)">载入更多预约</button>
     </section>
   </div>

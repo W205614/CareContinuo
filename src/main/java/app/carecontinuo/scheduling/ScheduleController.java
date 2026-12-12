@@ -85,6 +85,14 @@ class ScheduleController {
         return appointments.list(accounts.actor(principal), actionable);
     }
 
+    @GetMapping("/appointments/consultations")
+    Appointments.ConsultationPage consultations(Principal principal, @RequestParam(required = false) String status,
+                                               @RequestParam(required = false) Boolean afterActive,
+                                               @RequestParam(required = false) OffsetDateTime afterStart,
+                                               @RequestParam(required = false) @Positive Long afterId) {
+        return appointments.consultationPage(accounts.actor(principal), status, afterActive, afterStart, afterId);
+    }
+
     @GetMapping("/appointments/history")
     Appointments.AppointmentPage appointmentHistory(Principal principal, @RequestParam(required = false) String status,
                                                     @RequestParam(required = false) @Positive Long afterId) {

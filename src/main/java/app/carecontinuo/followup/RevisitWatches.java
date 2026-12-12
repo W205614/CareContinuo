@@ -25,16 +25,18 @@ class RevisitWatches {
     private final Episodes episodes;
     private final Accounts accounts;
     private final Notifications notices;
+    private final RevisitWatchEligibility eligibility;
     private final Clock clock;
     private final TransactionTemplate transactions;
 
     RevisitWatches(JdbcClient jdbc, Followups followups, Episodes episodes, Accounts accounts, Notifications notices,
-                   Clock clock, TransactionTemplate transactions) {
+                   Clock clock, TransactionTemplate transactions, RevisitWatchEligibility eligibility) {
         this.jdbc = jdbc;
         this.followups = followups;
         this.episodes = episodes;
         this.accounts = accounts;
         this.notices = notices;
+        this.eligibility = eligibility;
         this.clock = clock;
         this.transactions = transactions;
     }
@@ -50,9 +52,11 @@ class RevisitWatches {
     @Transactional
     View start(Actor actor, long taskId, Long appointmentId) {
         followups.requireRevisitBooking(actor, taskId);
+        if (!eligibility.eligible(taskId, appointmentId)) {
+            throw Problems.conflict(appointmentId == null ? "请从原预约进入改约候补。" : "原预约已不能改约。");
+        }
         var existing = current(actor, taskId);
         if (existing.status().equals("WAITING")) return existing;
-        if (appointmentId == null && hasVisit(taskId)) throw Problems.conflict("请从原预约进入改约候补。");
         if (!followups.revisitSlots(actor, taskId, appointmentId, null, UNFILTERED).slots().isEmpty()) {
             throw Problems.conflict("已有符合要求的号源，请直接选择时段。");
         }
@@ -85,19 +89,17 @@ class RevisitWatches {
         var watch = jdbc.sql("""
                 select w.task_id, w.actor_id, w.appointment_id, t.status as task_status,
                        t.needs_review, t.published_revision_id as revision_id, e.patient_id,
-                       a.status as appointment_status, u.enabled and exists(
+                       u.enabled and exists(
                            select 1 from user_role r where r.user_id = u.id and r.role = 'PATIENT') as enabled,
                        v.task_kind, v.revisit_to
                 from revisit_watch w join followup_task t on t.id = w.task_id
                 join care_episode e on e.id = t.episode_id join app_user u on u.id = w.actor_id
-                left join appointment a on a.id = w.appointment_id
                 left join followup_revision v on v.id = t.published_revision_id
                 where w.id = ? and w.status = 'WAITING' for update of w
                 """).param(candidate.id()).query(Pending.class).optional().orElse(null);
         if (watch == null) return;
         if (!watch.enabled() || List.of("CLOSED", "VERIFIED").contains(watch.taskStatus())
-                || watch.appointmentId() != null && !"BOOKED".equals(watch.appointmentStatus()) && !"STOPPED".equals(watch.appointmentStatus())
-                || watch.appointmentId() == null && hasVisit(watch.taskId())) {
+                || !eligibility.eligible(watch.taskId(), watch.appointmentId())) {
             jdbc.sql("update revisit_watch set status = 'CANCELLED' where id = ?").param(candidate.id()).update();
             return;
         }
@@ -116,13 +118,6 @@ class RevisitWatches {
                 .params(now, candidate.id()).update();
     }
 
-    private boolean hasVisit(long taskId) {
-        return jdbc.sql("""
-                select exists(select 1 from followup_appointment r join appointment a on a.id = r.appointment_id
-                    where r.task_id = ? and a.status in ('BOOKED', 'CHECKED_IN', 'IN_CONSULT', 'COMPLETED', 'STOPPED'))
-                """).param(taskId).query(Boolean.class).single();
-    }
-
     private void authorize(Actor actor, long taskId) {
         if (!actor.has("PATIENT")) throw Problems.missing();
         followups.publishedRevisitWindow(actor, taskId);
@@ -131,5 +126,5 @@ class RevisitWatches {
     record View(Long id, String status, OffsetDateTime createdAt, OffsetDateTime notifiedAt) { }
     private record Candidate(long id, long episodeId) { }
     private record Pending(long taskId, long actorId, Long appointmentId, String taskStatus, boolean needsReview,
-                           Long revisionId, long patientId, String appointmentStatus, boolean enabled, String taskKind, LocalDate revisitTo) { }
+                           Long revisionId, long patientId, boolean enabled, String taskKind, LocalDate revisitTo) { }
 }

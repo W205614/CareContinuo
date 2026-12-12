@@ -1,4 +1,4 @@
-package app.carecontinuo.followup;
+package app.carecontinuo.scheduling;
 
 import app.carecontinuo.common.Problems;
 import java.time.LocalDate;
@@ -8,11 +8,11 @@ import java.time.ZoneId;
 public record RevisitWindow(LocalDate revisitFrom, LocalDate revisitTo, Long revisitDepartmentId) {
     private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
 
-    boolean configured() {
+    public boolean configured() {
         return revisitDepartmentId != null;
     }
 
-    boolean matches(OffsetDateTime startsAt, long departmentId) {
+    public boolean matches(OffsetDateTime startsAt, long departmentId) {
         if (!configured()) return true;
         var date = startsAt.atZoneSameInstant(BEIJING).toLocalDate();
         return revisitDepartmentId == departmentId && !date.isBefore(revisitFrom) && !date.isAfter(revisitTo);
