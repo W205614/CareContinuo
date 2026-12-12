@@ -8,6 +8,12 @@
 - AC-22 使用 V19 已有的候选反馈关联本版草稿。仅原科有权负责人及指定审核医生可查看本版原始候选。重复保存同一候选返回 `409`，整笔回滚。跨科接手人只按任务权限查看所引依据。 [采纳与审核](docs/技术方案与开发计划.md#agent-采纳与审核)
 - Java 的 `scheduling` 定义复诊计划接口，由 `followup` 实现。复诊关联有效预约或已接诊时保留复诊类型。转派关闭旧的待接邀请。改约候补在订阅、轮询与投递时复核原预约截止时间，停诊例外。 [历次验收](docs/首版验收记录.md)
 
+### 本机日常维护
+
+- 2026-12-12 发布的 `v0.2.0` 对应 `a6d82b1483ff10e77bec75e2eb5da42de98376e8`。发布后在 `main` 维护文档。四张 GHCR 发布镜像已按摘要核对，首装、真实 Sol 和原卷升级均通过。 [验收记录](docs/首版验收记录.md#v020-agent-审核与发布验收)
+- 日常项目 `carecontinuo` 沿用 `carecontinuo_pgdata` 和端口 `18080`，验收后已停止。在本机仓库根目录执行 `./.local/maintenance/carecontinuo-agent-eval-v19.ps1 up` 或将参数改为 `stop`。脚本叠加 `.local/maintenance/compose.v0.2.0.yaml` 和 `compose.live.yaml`，需预先配置只读密钥文件。首次安装按 README 操作。
+- 本机回执见 `.local/release-v020/`。升级前 V19 备份位于 `%LOCALAPPDATA%/CareContinuo/backups/v0.2.0/`，已独立恢复核对。 [备份与恢复](README.md#日常容器备份与恢复)
+
 ## 模块边界
 
 - `identity` 处理登录和当前角色，业务服务再按对象归属、接诊关系、任务分配检查权限。`scheduling` 管排班、库存、预约、签到及接诊。患者身份取自登录会话。
