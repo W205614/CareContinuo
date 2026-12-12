@@ -8,21 +8,15 @@
 
 - 复诊关联有效预约或已接诊时保留复诊类型。转派在同一事务中关闭旧的待接邀请。改约候补在订阅、轮询与投递时复核原预约截止时间，停诊例外。医生接诊列表优先展示已签到和接诊中的患者，诊疗记录、随访与交接分别翻页。
 - Java 的 `scheduling` 定义复诊计划接口，由 `followup` 实现。随访列表在 `FollowupQueries` 一次关联版本，模型通信由 `AgentClient` 负责。评测含 33 条合成样本。 [技术方案](docs/技术方案与开发计划.md) · [多资料回归](docs/Agent评测与成本.md#v018-多资料回归)
+- 默认 Compose 由人工起草。叠加 `compose.live.yaml` 后，Agent 默认使用 `gpt-6.2-sol`。V19 记录用量和候选采纳情况。合法空结果标记为 `NO_ACTION`，复诊日期需有出处，当前资料存在未核实冲突时暂停派发。
 
-### v0.1.6 历史发布与验收
-
-- Flyway V19 增加模型调用用量和候选采纳记录。Agent 返回合法空结果时标记 `NO_ACTION`，候选复诊日期需有出处，当前资料存在待核实冲突时暂停派发。32 条合成样本支持旧版 Sol 基线、Sol/Astra/Luna 对照和离线重评。本轮完整复跑 206 次调用均有用量记录，Sol 首轮整例由 22/32 提升到 32/32。默认模型保留 `gpt-6.2-sol`，默认 Compose 仍由人工起草，按需叠加 `compose.live.yaml`。 [评测与成本](docs/Agent评测与成本.md) · [发布版评测报告](https://github.com/W205614/CareContinuo/releases/download/v0.1.6/agent-eval-report.md)
-- 四张 GHCR 镜像可匿名按摘要拉取。候选 CI 通过 33 项浏览器用例和预生产回归。以 Go 1.27.5 重建 PostgreSQL 镜像的 `gosu` 后通过制品扫描。正式镜像首装通过 5 项浏览器用例。隔离库从 V18 恢复后升级至 V19，并核对 12 张已有核心业务表。 [候选验证](https://github.com/W205614/CareContinuo/actions/runs/48525868570/attempts/2) · [OCI 发布](https://github.com/W205614/CareContinuo/actions/runs/48529268791)
-- **正式容器真实 Sol 已验收。** 在隔离环境用合成数据完成放号、预约、改约、签到、接诊和返诊计划交接。`READY` 返回带逐字出处的复诊与待查结果候选，随访员采纳并送审，由独立医生审核派发。患者收到站内消息、反馈并能看到检查结果进度，另一个患者访问返回 `404`。同一随访关联复诊预约，再次接诊后结果回流并由随访员核实。
-- 同次验收还验证了 `NO_ACTION` 和 `CONFLICT`。两份资料的日期冲突保留双方原文，有冲突的草稿即使审核通过，派发仍返回 `409`。三次模型调用均由 V19 用量记录核对，合计 2,102 输入 token、373 输出 token。 [正式容器验收](docs/首版验收记录.md#v016-agent-评测与发布验收)
-
-各版本验收证据见[历史验收记录](docs/首版验收记录.md)。待办授权、Agent 到期保护、资料更正与通知、复诊日期和科室及 E2E 环境隔离的历史验证见[架构改进回归 CI](https://github.com/W205614/CareContinuo/actions/runs/44885455107)。
-
-### v0.1.8 收尾与本机交接
+### 本机日常维护
 
 - 2026-12-12 复核最新 Release、五个发布附件的 SHA-256 及四张 GHCR 镜像摘要。正式候选的回归、完整扫描和 OCI 发布均已通过，扫描记录中的各严重级别漏洞及密钥发现均为 0。 [发布验收](docs/首版验收记录.md#v018-工作台与随访验收) · [镜像清单](https://github.com/W205614/CareContinuo/releases/download/v0.1.8/images.json)
-- 本机日常项目 `carecontinuo` 使用四张 `v0.1.8` 发布镜像，沿用 `carecontinuo_pgdata` 和 Flyway V19。切换验收通过后四个容器已停止，复核时端口 `18080` 未监听。维护本机可从仓库根目录运行 `.local/maintenance/carecontinuo-agent-eval-v19.ps1`，该脚本使用 `.local/maintenance/compose.v0.1.8.yaml`。
-- 本机扫描、备份恢复、空库首装及日常切换回执位于 `.local/release-v018/`。升级前的 V19 备份保存在 `%LOCALAPPDATA%/CareContinuo/backups/v0.1.8/`，复核的 SHA-256 与已通过恢复验收的记录一致。 [备份与恢复步骤](README.md#日常容器备份与恢复)
+- 本机日常项目 `carecontinuo` 使用四张 `v0.1.8` 发布镜像，沿用 `carecontinuo_pgdata` 和 Flyway V19。切换验收通过后四个容器已停止，复核时端口 `18080` 未监听。在本机仓库根目录运行 `./.local/maintenance/carecontinuo-agent-eval-v19.ps1 up` 或将参数改为 `stop`。脚本使用 `.local/maintenance/compose.v0.1.8.yaml` 并叠加 `compose.live.yaml`，需要已有的只读密钥文件。首次安装按 README 操作，仓库不分发这些本机文件。
+- 本机扫描、备份恢复、空库首装、模型评测及日常切换回执位于 `.local/release-v018/`。升级前的 V19 备份保存在 `%LOCALAPPDATA%/CareContinuo/backups/v0.1.8/`，复核的 SHA-256 与已通过恢复验收的记录一致。 [备份与恢复步骤](README.md#日常容器备份与恢复)
+
+历史验证见[历次发布验收](docs/首版验收记录.md)和[架构改进回归 CI](https://github.com/W205614/CareContinuo/actions/runs/44885455107)。
 
 ## 模块边界
 
