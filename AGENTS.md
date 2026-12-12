@@ -2,21 +2,11 @@
 
 ## 当前状态
 
-`v0.1.8` 于 2026-12-12 发布。Web 使用 Nginx 1.30.9，API 使用 Tomcat 11.0.30，数据库为 PostgreSQL 17.12 和 Flyway V19。项目面向单院多科室及合成数据，覆盖门诊预约与接诊、出院资料、随访及跨科室交接、医护审核、站内通知、Agent 草稿和复诊回流。 [需求文档](CareContinuo-需求文档.md) · [v0.1.8 验收](docs/首版验收记录.md#v018-工作台与随访验收)
+`v0.2.0` 面向单院多科室的合成演示和预生产。Web 使用 Nginx 1.30.9，API 使用 Tomcat 11.0.30，数据库为 PostgreSQL 17.12 和 Flyway V19。首次安装用同一标签的 `compose.yaml` 和 Release 的 `compose.release.yaml`，项目名 `carecontinuo-image`，默认端口 `18080`。用 `curl -fsS http://127.0.0.1:18080/api/v1/status` 查看就绪状态。 [快速开始](README.md#快速开始) · [需求文档](CareContinuo-需求文档.md) · [发布附件](https://github.com/W205614/CareContinuo/releases/tag/v0.2.0)
 
-发布 Tag 对应 `4471e0e4cd35ac77b2d8505c685c1c9d5ec84331`，其后在 `main` 维护安装说明和验收记录。首次安装检出该 Tag，从 Release 获取 `compose.release.yaml`，与该 Tag 的 `compose.yaml` 配套使用。按 README 以 `carecontinuo-image` 启动，默认访问 `http://127.0.0.1:18080`。可用 `docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml ps` 核对新安装的四个服务，用 `curl -fsS http://127.0.0.1:18080/api/v1/status` 检查数据库就绪。 [v0.1.8 Release](https://github.com/W205614/CareContinuo/releases/tag/v0.1.8) · [快速开始](README.md#快速开始)
-
-- 复诊关联有效预约或已接诊时保留复诊类型。转派在同一事务中关闭旧的待接邀请。改约候补在订阅、轮询与投递时复核原预约截止时间，停诊例外。医生接诊列表优先展示已签到和接诊中的患者，诊疗记录、随访与交接分别翻页。
-- Java 的 `scheduling` 定义复诊计划接口，由 `followup` 实现。随访列表在 `FollowupQueries` 一次关联版本，模型通信由 `AgentClient` 负责。评测含 33 条合成样本。 [技术方案](docs/技术方案与开发计划.md) · [多资料回归](docs/Agent评测与成本.md#v018-多资料回归)
-- 默认 Compose 由人工起草。叠加 `compose.live.yaml` 后，Agent 默认使用 `gpt-6.2-sol`。V19 记录用量和候选采纳情况。合法空结果标记为 `NO_ACTION`，复诊日期需有出处，当前资料存在未核实冲突时暂停派发。
-
-### 本机日常维护
-
-- 2026-12-12 复核最新 Release、五个发布附件的 SHA-256 及四张 GHCR 镜像摘要。正式候选的回归、完整扫描和 OCI 发布均已通过，扫描记录中的各严重级别漏洞及密钥发现均为 0。 [发布验收](docs/首版验收记录.md#v018-工作台与随访验收) · [镜像清单](https://github.com/W205614/CareContinuo/releases/download/v0.1.8/images.json)
-- 本机日常项目 `carecontinuo` 使用四张 `v0.1.8` 发布镜像，沿用 `carecontinuo_pgdata` 和 Flyway V19。切换验收通过后四个容器已停止，复核时端口 `18080` 未监听。在本机仓库根目录运行 `./.local/maintenance/carecontinuo-agent-eval-v19.ps1 up` 或将参数改为 `stop`。脚本使用 `.local/maintenance/compose.v0.1.8.yaml` 并叠加 `compose.live.yaml`，需要已有的只读密钥文件。首次安装按 README 操作，仓库不分发这些本机文件。
-- 本机扫描、备份恢复、空库首装、模型评测及日常切换回执位于 `.local/release-v018/`。升级前的 V19 备份保存在 `%LOCALAPPDATA%/CareContinuo/backups/v0.1.8/`，复核的 SHA-256 与已通过恢复验收的记录一致。 [备份与恢复步骤](README.md#日常容器备份与恢复)
-
-历史验证见[历次发布验收](docs/首版验收记录.md)和[架构改进回归 CI](https://github.com/W205614/CareContinuo/actions/runs/44885455107)。
+- 默认人工起草，叠加 `compose.live.yaml` 后可使用真实 `gpt-6.2-sol`。Agent 评测有 33 条合成样本。候选需逐条核对原文，合法空结果为 `NO_ACTION`，未核实冲突阻断派发。
+- AC-22 使用 V19 已有的候选反馈关联本版草稿。仅原科有权负责人及指定审核医生可查看本版原始候选。重复保存同一候选返回 `409`，整笔回滚。跨科接手人只按任务权限查看所引依据。 [采纳与审核](docs/技术方案与开发计划.md#agent-采纳与审核)
+- Java 的 `scheduling` 定义复诊计划接口，由 `followup` 实现。复诊关联有效预约或已接诊时保留复诊类型。转派关闭旧的待接邀请。改约候补在订阅、轮询与投递时复核原预约截止时间，停诊例外。 [历次验收](docs/首版验收记录.md)
 
 ## 模块边界
 
@@ -47,6 +37,6 @@
 
 ## 日常维护
 
-以 `v0.1.8` 作为本机单院多科室、合成数据的日常维护基线。日常维护以可复现的故障、适用于当前制品的安全公告、关键依赖停止支持或明确的新需求为触发条件。日常问题反馈请附版本、角色和可用合成数据复现的步骤。 [反馈入口](https://github.com/W205614/CareContinuo/issues)
+以 `v0.2.0` 作为本机单院多科室、合成数据的日常维护基线。日常维护以可复现的故障、适用于当前制品的安全公告、关键依赖停止支持或明确的新需求为触发条件。日常问题反馈请附版本、角色和可用合成数据复现的步骤。 [反馈入口](https://github.com/W205614/CareContinuo/issues)
 
 改动 Agent 提示词、提取校验或默认模型时，先运行离线测试和标注检查，再按影响范围用合成数据完成模型对照。改动数据库版本或切换发布镜像前，按现有流程备份并在独立数据库恢复验证。 [Agent 评测](docs/Agent评测与成本.md) · [备份与恢复](README.md#日常容器备份与恢复)

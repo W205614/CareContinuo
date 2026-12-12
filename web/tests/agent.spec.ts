@@ -133,23 +133,115 @@ test('empty extraction is a reusable result and draft decisions are counted once
   await page.getByRole('button', { name: '不采用' }).click()
   await expect(page.getByText('明确不采用')).toBeVisible()
   const directory = await (await get(owner, '/care-directory')).json()
-  const draft = { kind: 'REVISIT', title: '修订后的复诊安排', instructions: candidate.instructions,
+  const draft = { kind: 'REVISIT', title: candidate.title, instructions: candidate.instructions,
     dueAt: '2099-12-05T17:00:00+08:00', segmentIds: [candidate.references[0].segmentId],
     revisitFrom: candidate.dueDate, revisitTo: candidate.dueDate, revisitDepartmentId: directory.departments[0].id }
   const payload = { episodeId: e.id, reviewerId: e.reviewer, agentOrigin: origin, draft }
   expect((await post(owner, '/followups', { ...payload, agentOrigin: { ...origin, candidateIndex: 1 } })).status()).toBe(404)
   expect(runSql(`select count(*) from followup_task where episode_id = ${e.id};`)).toBe('0')
-  const saved = await post(owner, '/followups', payload)
-  expect(saved.status()).toBe(201)
+  const attempts = await Promise.all([post(owner, '/followups', payload), post(owner, '/followups', payload)])
+  expect(attempts.map(response => response.status()).sort()).toEqual([201, 409])
+  expect(runSql(`select count(*) from followup_task where episode_id = ${e.id};`)).toBe('1')
   expect((await post(owner, path, origin)).status()).toBe(204)
-  expect((await state(owner, id)).decisions).toEqual({ 0: 'EDITED' })
-  const taskId = (await saved.json()).id
+  expect((await state(owner, id)).decisions).toEqual({ 0: 'USED' })
+  const taskId = (await attempts.find(response => response.ok())!.json()).id
+  const taskPath = `/followups/${taskId}`
+  expect((await (await get(owner, taskPath)).json()).agentOrigin).toEqual({
+    ...origin, decision: 'USED', model: 'fixture', candidate,
+  })
+  expect((await post(owner, taskPath + '/draft', { version: 1, draft, agentOrigin: origin })).status()).toBe(409)
+  expect((await post(owner, taskPath + '/draft', { version: 1, draft: { ...draft, title: '人工重新拟稿' } })).status()).toBe(204)
+  expect(await (await get(owner, taskPath)).json()).toMatchObject({ version: 2, agentOrigin: null })
   expect(runSql(`select count(*) from agent_candidate_feedback f join followup_revision r on r.id = f.revision_id
     where f.job_id = ${id} and r.task_id = ${taskId};`)).toBe('1')
   const doc = (await (await get(owner, `/episodes/${e.id}/documents`)).json())[0]
   expect((await post(owner, `/episodes/${e.id}/documents`, { documentId: doc.id, title: '合成出院小结',
     text: '更正后安排 2099-12-05 门诊复诊' })).status()).toBe(201)
   expect((await post(owner, path, origin)).status()).toBe(409)
+})
+
+test('mobile Agent review compares one saved revision and limits access to the original candidate', async ({ page, browser }) => {
+  const [owner, reviewer, patient, recipient] = await Promise.all(['followup', 'doctor', 'patient-a', 'followup-b'].map(signedIn))
+  const quote = '安排 2099-12-05 门诊复诊'
+  const e = await episode(owner, '[quoted] ' + quote)
+  const jobId = await job(owner, e.id)
+  await expect.poll(async () => (await state(owner, jobId)).status).toBe('READY')
+  const candidate = (await state(owner, jobId)).outcome.candidates[0]
+  const mobile = { width: 390, height: 844 }
+  await page.setViewportSize(mobile)
+  await loginInBrowser(page, 'followup')
+  await page.getByLabel('诊疗记录').selectOption(String(e.id))
+  const card = page.locator('[data-candidate-index="0"]')
+  await expect(card).toContainText(candidate.dueDate)
+  const fill = card.getByRole('button', { name: '填入草稿' })
+  const title = page.getByLabel('事项标题')
+  await title.fill('手工录入的安排')
+  page.once('dialog', dialog => dialog.dismiss())
+  await fill.click()
+  await expect(title).toHaveValue('手工录入的安排')
+  page.once('dialog', dialog => dialog.accept())
+  await fill.click()
+  await expect(title).toHaveValue(candidate.title)
+  await expect(card).toContainText('已填入，待保存')
+  await expect(card.getByRole('button', { name: '不采用' })).toHaveCount(0)
+  const editedTitle = '人工核对后的复诊安排'
+  await title.fill(editedTitle)
+  await page.getByLabel('复诊科室').selectOption({ label: '全科门诊' })
+  await page.getByLabel('完成期限（北京时间）').fill('2099-12-05T17:00')
+  const saved = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/api/v1/followups'))
+  await page.getByRole('button', { name: '保存随访草稿' }).click()
+  const taskId = (await (await saved).json()).id
+  await expect(card).toContainText('修改后采用')
+  await expect(fill).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(mobile.width)
+  const detail = page.locator('.followup-detail')
+  await detail.getByRole('button', { name: '提交审核' }).click()
+  await expect(detail).toContainText('待审核')
+
+  const path = `/followups/${taskId}`
+  const origin = { jobId, candidateIndex: 0, model: 'fixture', decision: 'EDITED', candidate }
+  expect((await (await get(reviewer, path)).json()).agentOrigin).toEqual(origin)
+  const { tasks } = await (await get(reviewer, '/followups/page')).json()
+  expect(tasks.find((item: { id: number }) => item.id === taskId).agentOrigin).toBeNull()
+  const doctor = await browser.newPage({ viewport: mobile, isMobile: true, hasTouch: true })
+  await loginInBrowser(doctor, 'doctor')
+  await doctor.goto(`/workspace?followup=${taskId}`)
+  const comparison = doctor.getByRole('region', { name: 'Agent 采纳对照' })
+  await expect(comparison).toContainText('修改后采用')
+  await expect(comparison).toContainText('fixture')
+  await expect(comparison.getByText('重点核对', { exact: false })).toContainText('事项标题')
+  const original = comparison.locator('section').filter({ hasText: 'Agent 原始候选' })
+  const current = comparison.locator('section').filter({ hasText: '本版草稿' })
+  await expect(original).toContainText(candidate.title)
+  await expect(current).toContainText(editedTitle)
+  expect(await doctor.evaluate(() => document.documentElement.scrollWidth)).toBe(mobile.width)
+  await original.getByRole('button', { name: /定位原文/ }).click()
+  const source = doctor.getByRole('dialog', { name: '原文定位' })
+  await expect(source.locator('[aria-current="true"]')).toContainText('[quoted] ' + quote)
+  await expect(source.locator('mark')).toHaveText(quote)
+  await source.getByRole('button', { name: '关闭' }).click()
+  await doctor.getByRole('button', { name: '审核通过', exact: true }).click()
+  await doctor.getByRole('button', { name: '派发随访' }).click()
+  await expect(doctor.locator('.followup-detail')).toContainText('已派发')
+  await doctor.close()
+
+  const published = await (await get(patient, path)).json()
+  expect(published).toMatchObject({ title: editedTitle, agentOrigin: null, sources: [] })
+  expect(JSON.stringify(published)).not.toContain(candidate.title)
+  const choices = await (await get(owner, path + '/handoff-assignees')).json()
+  const target = choices.find((item: { department: string; name: string }) => item.department === '康复门诊' && item.name === '周随访员')
+  const invitation = await post(owner, path + '/handoffs', { version: 1, departmentId: target.departmentId, recipientId: target.id })
+  expect(invitation.status()).toBe(201)
+  const decision = `/followups/handoffs/${(await invitation.json()).id}/decision`
+  expect((await post(recipient, decision, { action: 'ACCEPT' })).status()).toBe(204)
+  expect((await (await get(recipient, path)).json()).agentOrigin).toBeNull()
+  expect((await (await get(reviewer, path)).json()).agentOrigin).toEqual(origin)
+  expect((await post(owner, `/episodes/${e.id}/documents`, { title: '补充资料', text: '合成更正。' })).status()).toBe(201)
+  expect(await (await get(reviewer, path)).json()).toMatchObject({ needsReview: true, agentOrigin: null })
+  // Do not leave this simulated correction in the shared patient's priority queue.
+  expect((await post(recipient, path + '/actions', {
+    action: 'CLOSE', version: 1, closureReason: 'WRONG_TASK', note: '合成审核回归结束',
+  })).status()).toBe(204)
 })
 
 test('late Agent conflict pauses a due reminder until its reviewer records a resolution', async ({ page }) => {

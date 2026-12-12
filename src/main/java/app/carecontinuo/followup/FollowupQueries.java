@@ -1,5 +1,6 @@
 package app.carecontinuo.followup;
 
+import app.carecontinuo.agent.AgentCandidateFeedback;
 import app.carecontinuo.audit.AuditLog;
 import app.carecontinuo.care.Episodes;
 import app.carecontinuo.common.Problems;
@@ -41,12 +42,15 @@ class FollowupQueries {
     private final Followups followups;
     private final FollowupRequests requests;
     private final AuditLog audit;
+    private final AgentCandidateFeedback agentFeedback;
 
-    FollowupQueries(JdbcClient jdbc, Followups followups, FollowupRequests requests, AuditLog audit) {
+    FollowupQueries(JdbcClient jdbc, Followups followups, FollowupRequests requests, AuditLog audit,
+                    AgentCandidateFeedback agentFeedback) {
         this.jdbc = jdbc;
         this.followups = followups;
         this.requests = requests;
         this.audit = audit;
+        this.agentFeedback = agentFeedback;
     }
 
     List<View> list(Actor actor, boolean actionable) {
@@ -110,6 +114,9 @@ class FollowupQueries {
 
     private View view(Actor actor, Task task, Revision revision, boolean expanded) {
         boolean patient = actor.has("PATIENT");
+        // An assigned reviewer keeps access to original sources after a handoff. The new owner sees only cited segments.
+        var origin = expanded && !patient && (!task.crossDepartment() || actor.id() == task.reviewerId())
+                ? agentFeedback.forRevision(task.episodeId(), revision.sourceVersion(), revision.revisionId()) : null;
         List<Episodes.Segment> sources = patient || !expanded ? List.of() : revisionSources(revision.revisionId());
         Comparison previous = null;
         if (expanded && !patient && actor.has("REVIEWER") && actor.id() == task.reviewerId()
@@ -143,7 +150,7 @@ class FollowupQueries {
                 state, version, needsReview, revision.taskKind(), revision.title(), instructions,
                 revision.dueAt(), revision.revisitFrom(), revision.revisitTo(), revision.revisitDepartmentId(),
                 revision.revisitDepartment(), patient ? null : revision.manualReference(), sources, entries, reviews,
-                expanded ? requests.history(task.id()) : List.of(), expanded ? requests.replies(task.id()) : List.of(), previous, results);
+                expanded ? requests.history(task.id()) : List.of(), expanded ? requests.replies(task.id()) : List.of(), previous, results, origin);
     }
 
     private List<Episodes.Segment> revisionSources(long revisionId) {
@@ -160,7 +167,8 @@ class FollowupQueries {
                        OffsetDateTime dueAt, LocalDate revisitFrom, LocalDate revisitTo, Long revisitDepartmentId,
                        String revisitDepartment, String manualReference, List<Episodes.Segment> sources,
                        List<Feedback> feedback, List<Review> reviews, List<FollowupRequests.View> requests,
-                       List<FollowupRequests.Reply> replies, Comparison previous, List<ResultUpdate> resultUpdates) { }
+                       List<FollowupRequests.Reply> replies, Comparison previous, List<ResultUpdate> resultUpdates,
+                       AgentCandidateFeedback.Adoption agentOrigin) { }
     public record Comparison(int version, String title, String kind, String revisitDepartment,
                              LocalDate revisitFrom, LocalDate revisitTo,
                              OffsetDateTime dueAt, String instructions, String manualReference,

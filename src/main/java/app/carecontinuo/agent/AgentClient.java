@@ -1,5 +1,6 @@
 package app.carecontinuo.agent;
 
+import app.carecontinuo.agent.AgentCandidate.Reference;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
@@ -9,7 +10,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
-import java.time.LocalDate;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -76,11 +76,9 @@ class AgentClient {
     record ExtractionRequest(long jobId, int sourceVersion, List<Fragment> fragments) { }
     record Fragment(long id, long versionId, Integer pageNumber, int lineNumber, String excerpt) { }
     record Outcome(Extraction result, String failure, Attempt attempt) { }
-    record ServiceResult(String model, List<Candidate> candidates, List<Conflict> conflicts, Attempt attempt) { }
+    record ServiceResult(String model, List<AgentCandidate> candidates, List<Conflict> conflicts, Attempt attempt) { }
     record Attempt(String requestedModel, String returnedModel, String requestId, long elapsedMs, Usage usage) { }
     record Usage(int inputTokens, int outputTokens, Integer cachedInputTokens, Integer cacheWriteTokens, Integer reasoningTokens) { }
-    record Extraction(String model, List<Candidate> candidates, List<Conflict> conflicts) { }
-    record Candidate(String kind, String title, String instructions, LocalDate dueDate, List<Reference> references) { }
+    record Extraction(String model, List<AgentCandidate> candidates, List<Conflict> conflicts) { }
     record Conflict(String reason, List<Reference> references) { }
-    record Reference(long segmentId, String quote) { }
 }

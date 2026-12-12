@@ -1,10 +1,10 @@
 package app.carecontinuo.agent;
 
+import app.carecontinuo.agent.AgentCandidate.Reference;
 import app.carecontinuo.agent.AgentClient.Extraction;
 import app.carecontinuo.agent.AgentClient.ExtractionRequest;
 import app.carecontinuo.agent.AgentClient.Fragment;
 import app.carecontinuo.agent.AgentClient.Outcome;
-import app.carecontinuo.agent.AgentClient.Reference;
 import app.carecontinuo.audit.AuditLog;
 import app.carecontinuo.care.Episodes;
 import app.carecontinuo.common.Problems;

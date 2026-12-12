@@ -238,6 +238,7 @@ public class Followups {
         var task = load(id);
         actor = accounts.actorById(actor.id());
         requireOwner(actor, task);
+        if (origin != null && task.crossDepartment()) throw Problems.missing();
         expectVersion(task, expectedVersion);
         if (!List.of("DRAFT", "APPROVED").contains(task.status())) {
             throw Problems.conflict("当前随访状态不允许修改草稿。");
