@@ -20,13 +20,14 @@ def scan(command, name, directory):
            "aquasec/trivy:0.72.0", *command, "--offline-scan",
            "--format", "json", "--output", "/reports/" + report.name)
     data = json.loads(report.read_text(encoding="utf-8"))
-    counts = {"unknown": 0, "low": 0, "medium": 0, "high": 0, "critical": 0, "secrets": 0}
+    counts = {"unknown": 0, "low": 0, "medium": 0, "high": 0, "critical": 0}
+    match_count = 0
     for result in data.get("Results", []):
         for vulnerability in result.get("Vulnerabilities") or []:
             counts[vulnerability["Severity"].lower()] += 1
-        counts["secrets"] += len(result.get("Secrets") or [])
-    print(name, counts, flush=True)
-    return counts["high"] + counts["critical"] + counts["secrets"]
+        match_count += len(result.get("Secrets") or [])
+    print(name, counts, "secret findings:", match_count, flush=True)
+    return counts["high"] + counts["critical"] + match_count
 
 
 def scan_api(archive, directory):
