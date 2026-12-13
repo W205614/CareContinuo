@@ -2,7 +2,7 @@
 
 ## 开始前
 
-阅读[需求文档](CareContinuo-需求文档.md)和[开发交接](AGENTS.md)，先说明目标、涉及角色和验收编号。环境需要 Java 21、Python 3.13、Node.js 24 和 Docker Compose。所有复现资料使用合成数据。
+阅读[需求文档](CareContinuo-需求文档.md)和[开发交接](AGENTS.md)，先说明目标、涉及角色和验收编号。完整开发环境需要 Java 21、Python 3.13、uv、Node.js 24、Docker 和 Docker Compose。所有复现资料使用合成数据。
 
 ## 宿主源码开发
 
@@ -11,8 +11,10 @@
 和 `SPRING_PROFILES_ACTIVE=demo`。在根目录执行 `./mvnw spring-boot:run`，Windows 用
 `./mvnw.cmd spring-boot:run`。Flyway 初始化该库，API 监听 8080。
 
-在 `agent` 执行 `uv run --locked uvicorn app.main:app --port 8000`。在 `web` 执行
-`npm ci` 及 `npm run dev`，使用 Vite 输出的本机地址。Vite 将 `/api` 转给 8080。Agent 默认停用，人工填写草稿后仍可审核派发。宿主源码开发验证合成资料的模型调用时，为 API 进程设置 `CARE_AGENT_ENABLED=true`，为 Python Agent 进程设置 `CARE_OPENAI_KEY_PATH` 指向已有本机密钥文件。需要更换模型时在 Python 进程设置 `OPENAI_MODEL`。
+在 `web` 执行 `npm ci` 及 `npm run dev`，使用 Vite 输出的本机地址。Vite 将 `/api` 转给 8080。默认人工起草、审核和派发只需数据库、Java API 与 Web，可跳过 Python Agent。
+
+验证真实模型时，在启动 Java API 前设置 `CARE_AGENT_ENABLED=true`。另开终端进入 `agent`，设置 `CARE_OPENAI_KEY_PATH` 指向本机密钥文件，按需设置 `OPENAI_MODEL`，再执行 `uv run --locked uvicorn app.main:app --port 8000`。调用会产生模型用量。
+
 使用 macOS/Linux 的 `export` 或 Windows PowerShell 的 `$env:` 为各进程配置环境。开发库、演示库和预生产库应分别使用。
 
 ## 测试
