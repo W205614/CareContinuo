@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHmac, randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { test, expect, request, type APIRequestContext, type Browser } from '@playwright/test'
 import { composeArgs, directory, origin } from './verify'
@@ -17,12 +17,30 @@ function sql(statement: string) {
     '-d', 'care_preprod', '-c', statement).trim()
 }
 
-function totp(secret: string) {
+async function reserveOtpWindow(username: string) {
+  for (;;) {
+    const now = Date.now()
+    const timeStep = Math.floor(now / 30_000)
+    const remaining = (timeStep + 1) * 30_000 - now
+    if (remaining >= 2_000) {
+      // A second login must wait even if another Playwright process claimed this window.
+      try {
+        writeFileSync(resolve(directory, `otp-used-${username}-${timeStep}`), '', { flag: 'wx' })
+        return timeStep
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      }
+    }
+    await new Promise((done) => setTimeout(done, remaining + 200))
+  }
+}
+
+function totp(secret: string, timeStep: number) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
   const bits = [...secret].map((char) => alphabet.indexOf(char).toString(2).padStart(5, '0')).join('')
   const key = Buffer.from(bits.match(/.{8}/g)!.map((byte) => Number.parseInt(byte, 2)))
   const counter = Buffer.alloc(8)
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)))
+  counter.writeBigUInt64BE(BigInt(timeStep))
   const digest = createHmac('sha1', key).update(counter).digest()
   const offset = digest[digest.length - 1]! & 15
   return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0')
@@ -38,13 +56,8 @@ async function staffLogin(browser: Browser, username: string, allowed = true) {
   await page.locator('#password').fill(people[username]!.password)
   await page.locator('#kc-login').click()
   await expect(page.locator('#otp')).toBeVisible()
-  const marker = resolve(directory, 'otp-used-' + username)
-  const previous = existsSync(marker) ? Number(readFileSync(marker, 'utf8')) : 0
-  const start = Math.floor(Date.now() / 30_000) * 30_000
-  const delay = Math.max(previous + 30_200 - Date.now(), Date.now() - start > 28_000 ? 2_200 : 0)
-  if (delay > 0) await new Promise((done) => setTimeout(done, delay))
-  writeFileSync(marker, String(Math.floor(Date.now() / 30_000) * 30_000))
-  await page.locator('#otp').fill(totp(people[username]!.otp))
+  const timeStep = await reserveOtpWindow(username)
+  await page.locator('#otp').fill(totp(people[username]!.otp, timeStep))
   await page.locator('#kc-login').click()
   await expect(page).toHaveURL(allowed ? origin + '/workspace' : origin + '/?staff-login=denied')
   return { context, page, api: context.request }
