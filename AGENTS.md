@@ -10,7 +10,7 @@
 
 ### 本机日常维护
 
-- 2026-12-12 发布的 `v0.2.0` 对应 `a6d82b1483ff10e77bec75e2eb5da42de98376e8`。发布后在 `main` 维护文档。四张 GHCR 发布镜像已按摘要核对，首装、真实 Sol 和原卷升级均通过。 [验收记录](docs/首版验收记录.md#v020-agent-审核与发布验收)
+- 2026-12-12 发布的 `v0.2.0` 对应 `a6d82b1483ff10e77bec75e2eb5da42de98376e8`。发布后 `main` 更新了文档、CI 和预生产验收脚本，业务代码和发布镜像未变。四张 GHCR 发布镜像已按摘要核对，首装、真实 Sol 和原卷升级均通过。 [验收记录](docs/首版验收记录.md#v020-agent-审核与发布验收)
 - 日常项目 `carecontinuo` 沿用 `carecontinuo_pgdata` 和端口 `18080`，验收后已停止。在本机仓库根目录执行 `./.local/maintenance/carecontinuo-agent-eval-v19.ps1 up` 或将参数改为 `stop`。脚本叠加 `.local/maintenance/compose.v0.2.0.yaml` 和 `compose.live.yaml`，需预先配置只读密钥文件。首次安装按 README 操作。
 - 本机回执见 `.local/release-v020/`。升级前 V19 备份位于 `%LOCALAPPDATA%/CareContinuo/backups/v0.2.0/`，已独立恢复核对。 [备份与恢复](README.md#日常容器备份与恢复)
 
@@ -26,6 +26,7 @@
 
 - 从根目录运行 `./mvnw -B verify`，Windows 用 `./mvnw.cmd -B verify`。Python 进入 `agent` 后运行 `uv run --locked python -m pytest`。Web 进入 `web` 后运行 `npm ci`、`npm run check` 与 `npm run build`。
 - 按 [CONTRIBUTING.md](CONTRIBUTING.md#测试) 启动浏览器测试。Playwright 和 CI 使用同一前置检查，确认 Web 端口和 PostgreSQL 容器属于同一个标记为测试的 Compose 项目后才执行用例。
+- GitHub 已开启 Dependabot 告警、密钥扫描和推送保护。CodeQL 使用 `extended` 规则集，覆盖 Actions、Java、JavaScript/TypeScript 和 Python，另有每周扫描。完整 Verify 由 PR 触发，合并后核对 `main` 的 CodeQL 结果和开放告警。 [安全复验](docs/首版验收记录.md#发布后安全复验)
 - 常规变更执行覆盖改动与直接调用方的最小充分本地验证。任务要求推送时，记录提交、相关验收编号并核对该提交的 GitHub Actions 结果。
 - 挂号库存、退改约和停诊在时段锁内检查。改约按时段 ID 升序加锁，关联随访的改约先锁诊疗记录。首次复诊预约和改约都在扣号前校验已派发版本的北京时间日期区间与科室。
 - 资料更正、随访派发、Agent 冲突处理和随访通知生成共用诊疗记录锁。Agent 完成前校验授权和资料版本，数据库只接受尚未过期的 RUNNING 任务写入结果。更正关闭旧审核和逾期待办，新版仍可按新期限触发逾期。当前版本冲突未核实时暂停待发通知，审核医生记录误报依据。当前版本的冲突均处理后恢复有效通知，资料更正使旧待发事件失效。
