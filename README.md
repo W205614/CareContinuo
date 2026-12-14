@@ -237,4 +237,4 @@ docker exec carecontinuo-restore-postgres-1 psql -X -v ON_ERROR_STOP=1 -U careco
 
 与备份时的结果对照。仅做恢复演练时，核对后用相同的 Compose 参数执行 `stop`。需要恢复服务时，先释放原 Web 端口，再用相同的恢复项目名、备份对应版本的编排和原本机配置执行 `pull` 和 `up --no-build --wait`，两条命令均省略末尾的 `postgres`。原实例启用了真实模型时，继续叠加同版本的 `compose.live.yaml`。确认四个服务健康并登录核对已有预约及随访，保留原项目数据库卷以便回查。
 
-[需求文档](CareContinuo-需求文档.md) · [开发交接](AGENTS.md) · [GitHub Issues](https://github.com/W205614/CareContinuo/issues) · [安全政策](SECURITY.md) · [项目 MIT 许可证](LICENSE) · [Maven Wrapper 许可](.mvn/wrapper/LICENSE) · [Maven Wrapper 声明](.mvn/wrapper/NOTICE)
+[需求文档](CareContinuo-需求文档.md) · [贡献指南](CONTRIBUTING.md) · [GitHub Issues](https://github.com/W205614/CareContinuo/issues) · [安全政策](SECURITY.md) · [项目 MIT 许可证](LICENSE) · [Maven Wrapper 许可](.mvn/wrapper/LICENSE) · [Maven Wrapper 声明](.mvn/wrapper/NOTICE)
