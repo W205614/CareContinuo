@@ -80,7 +80,7 @@ uv run --locked python -m evals.runtime --container carecontinuo-image-postgres-
 
 旧版失败包括合法空结果被记为失败，以及多提了与原文语义不符的事项。当时的三款模型均正确提取首轮标注的 25 个事项及 3 组冲突，每款模型针对 13 条关键用例的 26 次额外调用均通过。Luna 在本样本集上达到降本条件，每通过样本的估算费用较 Sol 低约 95.2%，P95 低约 35.7%。Astra 在本样本集上与 Sol 的通过数相同，单位估算费用是 Sol 的约 4.25 倍。默认配置保留 Sol。
 
-2026-12-10 完整复跑共 206 次请求，206 次均有 token 用量，标准费率估算合计 US$0.8352844。此前首次整批运行有 14 次连接失败未取得用量。保存的复跑结果已成功离线重评。 [完整复跑报告](https://github.com/W205614/CareContinuo/releases/download/v0.1.6/agent-eval-report.md) · [机器可读汇总](https://github.com/W205614/CareContinuo/releases/download/v0.1.6/agent-eval-summary.json)
+2026-12-10 完整复跑共 206 次请求，206 次均有 token 用量，标准费率估算合计 US$0.8352844。此前首次整批运行有 14 次连接失败未取得用量。保存的复跑结果已成功离线重评。 [完整复跑报告](https://github.com/WangJinyangX/CareContinuo/releases/download/v0.1.6/agent-eval-report.md) · [机器可读汇总](https://github.com/WangJinyangX/CareContinuo/releases/download/v0.1.6/agent-eval-summary.json)
 
 ### v0.1.6 容器业务验收
 

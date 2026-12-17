@@ -6,7 +6,7 @@ CareContinuo 面向单院多科室，串联门诊预约、模拟接诊和出院�
 - **Agent 候选可追溯**，医护审核时能逐条对照候选、草稿和原文。资料更正后重新审核，未核实的冲突阻断派发。
 - **多科室协作时**，负责人可以科内转派或发起跨科交接。接手人按任务权限查看引用依据，原科室继续维护资料和审核。
 
-**本页安装说明对应 [v0.2.0](https://github.com/W205614/CareContinuo/releases/tag/v0.2.0)，镜像平台为 Linux amd64。** 本机体验和预生产验证均使用合成数据。
+**本页安装说明对应 [v0.2.0](https://github.com/WangJinyangX/CareContinuo/releases/tag/v0.2.0)，镜像平台为 Linux amd64。** 本机体验和预生产验证均使用合成数据。
 
 [快速开始](#快速开始) · [完整随访体验](#完整随访体验) · [前端实拍](#前端实拍) · [架构与代码入口](#架构与代码入口) · [开发与验收](#开发与验收)
 
@@ -65,22 +65,27 @@ CareContinuo 面向单院多科室，串联门诊预约、模拟接诊和出院�
 
 #### 拉取 v0.2.0 镜像
 
-首次安装从空目录开始。使用同一版本的源码标签和发布附件，避免混用不同版本的 Compose 配置。已有实例请先按[升级现有实例](#升级现有实例)备份并验证恢复。在 Windows PowerShell 中可用 `curl.exe` 执行下载命令。 [v0.2.0 发布页](https://github.com/W205614/CareContinuo/releases/tag/v0.2.0)
+首次安装从空目录开始。使用同一版本的源码标签和发布附件，避免混用不同版本的 Compose 配置。已有实例请先按[升级现有实例](#升级现有实例)备份并验证恢复。在 Windows PowerShell 中可用 `curl.exe` 执行下载命令。 [v0.2.0 发布页](https://github.com/WangJinyangX/CareContinuo/releases/tag/v0.2.0)
 
 ```sh
-git clone --branch v0.2.0 --depth 1 https://github.com/W205614/CareContinuo.git CareContinuo-v0.2.0
+git clone --branch v0.2.0 --depth 1 https://github.com/WangJinyangX/CareContinuo.git CareContinuo-v0.2.0
 cd CareContinuo-v0.2.0
-curl -fL https://github.com/W205614/CareContinuo/releases/download/v0.2.0/compose.release.yaml -o compose.release.yaml
+curl -fL https://github.com/WangJinyangX/CareContinuo/releases/download/v0.2.0/compose.release.yaml -o compose.release.original.yaml
+```
+
+仓库已更名。先用发布页的 `SHA256SUMS` 核对原附件，再复制一份为 `compose.release.yaml`。在副本中将四处 `ghcr.io/w205614/` 替换为 `ghcr.io/wangjinyangx/`，保留所有 `@sha256:` 摘要。下文的启动、升级和恢复命令均使用这个副本。
+
+```sh
 docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml pull
 docker compose -p carecontinuo-image -f compose.yaml -f compose.release.yaml up --no-build --wait
 ```
 
-`web`、`api`、`agent` 和 `postgres` 四张镜像可从 GHCR 匿名拉取，覆盖文件按摘要锁定它们。Web 使用 Nginx 1.30.9，API 使用 Tomcat 11.0.30，数据库使用 PostgreSQL 17.12。Flyway 在启动时核对架构版本，按需迁移至 V19。 [镜像摘要](https://github.com/W205614/CareContinuo/releases/download/v0.2.0/images.json) · [附件 SHA-256](https://github.com/W205614/CareContinuo/releases/download/v0.2.0/SHA256SUMS) · [第三方许可](https://github.com/W205614/CareContinuo/releases/download/v0.2.0/THIRD-PARTY.md)
+`web`、`api`、`agent` 和 `postgres` 四张镜像可从 GHCR 匿名拉取，覆盖文件按摘要锁定它们。Web 使用 Nginx 1.30.9，API 使用 Tomcat 11.0.30，数据库使用 PostgreSQL 17.12。Flyway 在启动时核对架构版本，按需迁移至 V19。 [镜像摘要](https://github.com/WangJinyangX/CareContinuo/releases/download/v0.2.0/images.json) · [附件 SHA-256](https://github.com/WangJinyangX/CareContinuo/releases/download/v0.2.0/SHA256SUMS) · [第三方许可](https://github.com/WangJinyangX/CareContinuo/releases/download/v0.2.0/THIRD-PARTY.md)
 
 #### 从源码构建
 
 ```sh
-git clone --branch v0.2.0 --depth 1 https://github.com/W205614/CareContinuo.git CareContinuo
+git clone --branch v0.2.0 --depth 1 https://github.com/WangJinyangX/CareContinuo.git CareContinuo
 cd CareContinuo
 docker compose -p carecontinuo-source up --build --wait
 ```
@@ -142,7 +147,7 @@ Linux 或 macOS 终端可用 `export CARE_OPENAI_KEY_FILE=/本机绝对路径/op
 
 ## 前端实拍
 
-以下实拍采集于 **2026-11-22**，界面对应前端改版 `b0f2d91`，已随 **v0.1.1** 发布。截图使用隔离数据库和合成账号采集。 [前端改版提交](https://github.com/W205614/CareContinuo/commit/b0f2d918fb6467d709970aa836744a092bc7824b) · [v0.1.1 发布页](https://github.com/W205614/CareContinuo/releases/tag/v0.1.1) · [早期原文定位](docs/images/workspace-redesign/staff-source-review.webp) · [v0.1.0 随访实拍](docs/images/revisit-demo.png) · [合成预生产人员管理](docs/images/staff-admin-demo.png)
+以下实拍采集于 **2026-11-22**，界面对应前端改版 `b0f2d91`，已随 **v0.1.1** 发布。截图使用隔离数据库和合成账号采集。 [前端改版提交](https://github.com/WangJinyangX/CareContinuo/commit/b0f2d918fb6467d709970aa836744a092bc7824b) · [v0.1.1 发布页](https://github.com/WangJinyangX/CareContinuo/releases/tag/v0.1.1) · [早期原文定位](docs/images/workspace-redesign/staff-source-review.webp) · [v0.1.0 随访实拍](docs/images/revisit-demo.png) · [合成预生产人员管理](docs/images/staff-admin-demo.png)
 
 ![新版诊程桥登录页，左侧显示门诊、出院随访和复诊导视，右侧为登录表单](docs/images/workspace-redesign/login.webp)
 
@@ -208,7 +213,7 @@ docker compose -p carecontinuo-source -f compose.yaml stop
 ### 升级现有实例
 
 1. 记录原 Compose 项目名、数据库卷、端口及配置。切换前按[日常容器备份与恢复](#日常容器备份与恢复)备份 PostgreSQL，并验证备份可恢复。
-2. 获取 `v0.2.0` 的 `compose.yaml` 和同一 Release 的 `compose.release.yaml`。沿用原项目名、数据库卷和本机配置。启用真实模型的实例继续叠加该 Tag 的 `compose.live.yaml`。若本次切换模型网络的配置，可在备份后用原编排执行不带 `-v` 的 `down`，让 Compose 重建网络并保留数据卷。
+2. 获取 `v0.2.0` 的 `compose.yaml` 和同一 Release 的 `compose.release.yaml`，按[首次安装](#拉取-v020-镜像)更新镜像地址。沿用原项目名、数据库卷和本机配置。启用真实模型的实例继续叠加该 Tag 的 `compose.live.yaml`。若本次切换模型网络的配置，可在备份后用原编排执行不带 `-v` 的 `down`，让 Compose 重建网络并保留数据卷。
 3. 按[镜像安装命令](#拉取-v020-镜像)拉取和启动，将示例 `-p carecontinuo-image` 换成原项目名。API 启动时通过 Flyway 核对并按需迁移至 V19。确认四个服务健康，并读取升级前已有的预约和随访。需要回退时，使用迁移前备份及对应的应用版本。 [V18 升级验收](docs/首版验收记录.md#v016-agent-评测与发布验收)
 
 ### 日常容器备份与恢复
@@ -237,4 +242,4 @@ docker exec carecontinuo-restore-postgres-1 psql -X -v ON_ERROR_STOP=1 -U careco
 
 与备份时的结果对照。仅做恢复演练时，核对后用相同的 Compose 参数执行 `stop`。需要恢复服务时，先释放原 Web 端口，再用相同的恢复项目名、备份对应版本的编排和原本机配置执行 `pull` 和 `up --no-build --wait`，两条命令均省略末尾的 `postgres`。原实例启用了真实模型时，继续叠加同版本的 `compose.live.yaml`。确认四个服务健康并登录核对已有预约及随访，保留原项目数据库卷以便回查。
 
-[需求文档](CareContinuo-需求文档.md) · [贡献指南](CONTRIBUTING.md) · [GitHub Issues](https://github.com/W205614/CareContinuo/issues) · [安全政策](SECURITY.md) · [项目 MIT 许可证](LICENSE) · [Maven Wrapper 许可](.mvn/wrapper/LICENSE) · [Maven Wrapper 声明](.mvn/wrapper/NOTICE)
+[需求文档](CareContinuo-需求文档.md) · [贡献指南](CONTRIBUTING.md) · [GitHub Issues](https://github.com/WangJinyangX/CareContinuo/issues) · [安全政策](SECURITY.md) · [项目 MIT 许可证](LICENSE) · [Maven Wrapper 许可](.mvn/wrapper/LICENSE) · [Maven Wrapper 声明](.mvn/wrapper/NOTICE)
